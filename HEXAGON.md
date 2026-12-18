@@ -2,7 +2,7 @@
 
 This ARM64 Android fork (`dev.delliaf.gigaam.npu`) installs alongside the original. It does not modify the recorder, Android, or other apps. No root. Upstream app self-updates are disabled for the preview; in-app model downloads, VAD, timestamps, exports, and diarization remain.
 
-1. Open **Модели → Проверить NPU**. This only uses a small bundled Sigmoid model, with CPU fallback disabled. It establishes HTP availability, not GigaAM encoder compatibility.
+1. Open **Модели → Проверить NPU**. This uses a small bundled Sigmoid model and counts actual QNN and CPU profile events. A CPU-only result is reported as a failure. The app supplies its own extracted library directory to the documented FastRPC search path. This establishes HTP availability, not GigaAM encoder compatibility.
 2. Select **GigaAM v4 FP32 (CPU)** or **GigaAM v4 Hexagon (NPU)** and use the existing download button. Both choices share a ~959 MB model bundle. The app verifies the length and SHA-256 of every file as usual.
 3. Transcribe the same file in both modes. Keep audio track, speaker separation and other settings identical. Compare text, timestamps, elapsed time, and device heat. An available NPU does not guarantee a transcription speedup.
 4. For Android diagnostics: `adb logcat -s GigaAMHexagon`. A real encoder run must report `HTP verified`. Some unsupported operators may remain on CPU; a run with no QNN activity fails visibly rather than pretending to use the NPU.

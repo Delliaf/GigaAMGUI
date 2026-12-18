@@ -47,7 +47,7 @@ class TranscriptionEngine(
 ) : AutoCloseable {
 
     private val decoder = AudioImport(context)
-    private val profileCache = context.cacheDir
+    private val appContext = context.applicationContext
     private var recognizer: Recognizer? = null
     private var vad: SileroVad? = null
     private var pipeline: TranscriptionPipeline? = null
@@ -163,7 +163,7 @@ class TranscriptionEngine(
             ?: throw LocalizedError(R.string.error_no_vocabulary, listOf(models.spec.title))
         val vocabulary = Vocabulary.parse(vocabularyFile.readText())
 
-        val hexagon = if (spec.hexagon) HexagonEncoder(profileCache) else null
+        val hexagon = if (spec.hexagon) HexagonEncoder(appContext) else null
         val engine: Recognizer = when (spec.kind) {
             AsrModelKind.CTC -> GigaAmCtcRecognizer(models.primary.absolutePath, vocabulary)
 

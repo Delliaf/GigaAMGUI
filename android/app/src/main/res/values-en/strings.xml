@@ -140,6 +140,6 @@
     <string name="edit_blank">Enter text or reset your change.</string>
     <string name="hexagon_probe">Test NPU</string>
     <string name="hexagon_probe_running">Testing NPU…</string>
-    <string name="hexagon_probe_ok">Hexagon is available: the test ran with CPU fallback disabled.</string>
+    <string name="hexagon_probe_ok">NPU confirmed. Profile events: Hexagon %1$d, CPU %2$d.</string>
     <string name="hexagon_probe_failed">NPU test failed: %1$s</string>
 </resources>

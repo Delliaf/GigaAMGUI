@@ -4,6 +4,8 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.qnnpluginep.getEpName
 import ai.onnxruntime.qnnpluginep.getLibraryPath
+import android.content.Context
+import android.system.Os
 import android.util.Log
 import java.io.File
 
@@ -11,12 +13,13 @@ import java.io.File
  * Qualcomm HTP runs only the encoder. Unsupported shape/control operators can
  * stay on CPU, but an entirely CPU execution is an error, not a successful NPU run.
  */
-internal class HexagonEncoder(private val cache: File) {
+internal class HexagonEncoder(private val context: Context) {
+    private val cache = context.cacheDir
     private var verified = false
     private var failed = false
 
     fun configure(environment: OrtEnvironment, options: OrtSession.SessionOptions) {
-        useHtp(environment, options)
+        useHtp(context, environment, options)
         options.setSymbolicDimensionValue("batch_size", 1L)
         options.setSymbolicDimensionValue("seq_len", FRAMES.toLong())
         options.enableProfiling(File(cache, "gigaam-htp-" + System.nanoTime()).absolutePath)
@@ -25,18 +28,7 @@ internal class HexagonEncoder(private val cache: File) {
     fun verify(session: OrtSession) {
         check(!failed) { "Энкодер на Hexagon не подтверждён. Выбери режим CPU." }
         if (verified) return
-        val profile = File(session.endProfiling())
-        val counts = try {
-            var npu = 0
-            var cpu = 0
-            profile.forEachLine { line ->
-                if (qnn.containsMatchIn(line)) npu++
-                if (host.containsMatchIn(line)) cpu++
-            }
-            npu to cpu
-        } finally {
-            profile.delete()
-        }
+        val counts = profileCounts(session)
         failed = counts.first == 0
         check(!failed) { "Энкодер не выполнил ни одного узла на Hexagon. Выбери GigaAM v4 FP32 (CPU)." }
         verified = true
@@ -50,19 +42,34 @@ internal class HexagonEncoder(private val cache: File) {
         private val host = Regex(""""provider"\s*:\s*"CPUExecutionProvider"""")
         private var registered = false
 
-        private fun useHtp(environment: OrtEnvironment, options: OrtSession.SessionOptions) {
-            register(environment)
+        private fun profileCounts(session: OrtSession): Pair<Int, Int> {
+        val profile = File(session.endProfiling())
+        return try {
+            var npu = 0
+            var cpu = 0
+            profile.forEachLine { line ->
+                if (qnn.containsMatchIn(line)) npu++
+                if (host.containsMatchIn(line)) cpu++
+            }
+            npu to cpu
+        } finally {
+            profile.delete()
+        }
+        }
+
+        private fun useHtp(context: Context, environment: OrtEnvironment, options: OrtSession.SessionOptions) {
+            register(context, environment)
             val devices = environment.epDevices.filter { it.epName == getEpName() }
             check(devices.isNotEmpty()) { "Qualcomm HTP не найден. Выбери GigaAM v4 FP32 (CPU)." }
             options.addExecutionProvider(devices, mapOf("backend_type" to "htp"))
         }
 
         /** No microphone, network or speech-model download is needed for this test. */
-        fun smoke(bytes: ByteArray) {
+        fun smoke(context: Context, bytes: ByteArray): Pair<Int, Int> {
             val environment = OrtEnvironment.getEnvironment()
-            OrtSession.SessionOptions().use { options ->
-                useHtp(environment, options)
-                options.addConfigEntry("session.disable_cpu_ep_fallback", "1")
+            return OrtSession.SessionOptions().use { options ->
+                useHtp(context, environment, options)
+                options.enableProfiling(File(context.cacheDir, "gigaam-htp-probe-" + System.nanoTime()).absolutePath)
                 environment.createSession(bytes, options).use { session ->
                     val input = floatArrayOf(-2f, -1f, 0f, 1f, 2f)
                     ai.onnxruntime.OnnxTensor.createTensor(
@@ -76,14 +83,37 @@ internal class HexagonEncoder(private val cache: File) {
                             }
                         }
                     }
+                    val counts = profileCounts(session)
+                    Log.i(TAG, "HTP_PROBE QNN events=" + counts.first + " CPU events=" + counts.second)
+                    check(counts.first > 0) {
+                        "Тест отработал только на CPU. QNN: " + counts.first + ", CPU: " + counts.second
+                    }
+                    counts
                 }
             }
-            Log.i(TAG, "HTP_SMOKE_OK (CPU fallback disabled)")
         }
 
         @Synchronized
-        private fun register(environment: OrtEnvironment) {
+        private fun register(context: Context, environment: OrtEnvironment) {
             if (registered) return
+            // FastRPC resolves the DSP skeleton from real files, not from an APK.
+            val nativeDir = context.applicationInfo.nativeLibraryDir
+            val htpLibrary = File(nativeDir, "libQnnHtp.so")
+            check(htpLibrary.isFile && htpLibrary.canRead()) {
+                "Библиотеки HTP не распакованы. Установи полный ARM64 APK."
+            }
+            val dspPaths = listOf(
+                nativeDir,
+                Os.getenv("ADSP_LIBRARY_PATH").orEmpty(),
+                "/odm/lib/rfsa/adsp",
+                "/vendor/lib/rfsa/adsp",
+                "/system/lib/rfsa/adsp",
+                "/system/vendor/lib/rfsa/adsp",
+                "/dsp",
+            ).flatMap { it.split(';') }.filter { it.isNotBlank() }.distinct()
+            Os.setenv("ADSP_LIBRARY_PATH", dspPaths.joinToString(";"), true)
+            Log.i(TAG, "HTP loader: native files available; V81 skel=" +
+                File(nativeDir, "libQnnHtpV81Skel.so").canRead())
             environment.registerExecutionProviderLibrary("QNNExecutionProvider", getLibraryPath())
             registered = true
         }

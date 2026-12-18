@@ -140,6 +140,6 @@
     <string name="edit_blank">Введите текст или сбросьте правку.</string>
     <string name="hexagon_probe">Проверить NPU</string>
     <string name="hexagon_probe_running">Проверяю NPU…</string>
-    <string name="hexagon_probe_ok">Hexagon доступен: тест выполнен без CPU.</string>
+    <string name="hexagon_probe_ok">Подтверждена работа NPU. События профиля: Hexagon %1$d, CPU %2$d.</string>
     <string name="hexagon_probe_failed">NPU не прошёл тест: %1$s</string>
 </resources>

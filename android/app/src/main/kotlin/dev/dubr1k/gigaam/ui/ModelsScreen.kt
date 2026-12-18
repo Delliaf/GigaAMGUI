@@ -167,11 +167,11 @@ fun ModelsScreen(
                     probeResult = null
                     probeScope.launch {
                         try {
-                            withContext(Dispatchers.IO) {
+                            val (qnn, cpu) = withContext(Dispatchers.IO) {
                                 val bytes = probeContext.assets.open("htp_smoke.onnx").use { it.readBytes() }
-                                HexagonEncoder.smoke(bytes)
+                                HexagonEncoder.smoke(probeContext, bytes)
                             }
-                            probeResult = probeContext.getString(R.string.hexagon_probe_ok)
+                            probeResult = probeContext.getString(R.string.hexagon_probe_ok, qnn, cpu)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
