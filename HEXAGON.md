@@ -1,0 +1,18 @@
+# GigaAM Hexagon preview: OPPO Find X9 Ultra
+
+This ARM64 Android fork (`dev.delliaf.gigaam.npu`) installs alongside the original. It does not modify the recorder, Android, or other apps. No root. Upstream app self-updates are disabled for the preview; in-app model downloads, VAD, timestamps, exports, and diarization remain.
+
+1. Open **Модели → Проверить NPU**. This only uses a small bundled Sigmoid model, with CPU fallback disabled. It establishes HTP availability, not GigaAM encoder compatibility.
+2. Select **GigaAM v4 FP32 (CPU)** or **GigaAM v4 Hexagon (NPU)** and use the existing download button. Both choices share a ~959 MB model bundle. The app verifies the length and SHA-256 of every file as usual.
+3. Transcribe the same file in both modes. Keep audio track, speaker separation and other settings identical. Compare text, timestamps, elapsed time, and device heat. An available NPU does not guarantee a transcription speedup.
+4. For Android diagnostics: `adb logcat -s GigaAMHexagon`. A real encoder run must report `HTP verified`. Some unsupported operators may remain on CPU; a run with no QNN activity fails visibly rather than pretending to use the NPU.
+
+The official GigaAM v4 RNN-T weights are exported without INT8 quantization; only the E2E head is exported. CPU uses FP32 graphs. The QNN/HTP configuration uses the same FP32 graph weights with the hardware floating-point backend (FP16 math), and the RNN-T advance/decode graph stays on CPU in FP32. Inputs are padded to the fixed HTP window while passing the original length. See `tools/export_hexagon_v4.py` and `tools/hexagon-models.json`. The original v4 INT8 mode remains available for comparison.
+
+## Build and provenance
+
+- App base: [dubr1k/GigaAMGUI at d2ae3a8](https://github.com/dubr1k/GigaAMGUI/tree/d2ae3a81641d84e54e3ba52184c3ea61ff22f90b).
+- Model: [ai-sage/GigaAM-v4 rnnt revision 9fe3ebf](https://huggingface.co/ai-sage/GigaAM-v4/tree/9fe3ebf50c9e0cce5eed60d546938632238b6a96), MIT. Use a local copy of this revision; no remote-code checkout is needed beyond the pinned source file.
+- Android dependencies: ORT 1.30.0, QNN EP 2.9.0, QAIRT 2.53.0, the versions documented together for the Qualcomm Android plugin.
+- Build: JDK 21, API 36, Gradle 9.9.3, `cd android && ./gradlew :core:models:test :core:asr:test :app:assembleRelease`. The build expects the two upstream Android JNI libraries for ARM64. Rebuild them with the upstream native scripts, or extract them from the official [3.8.0 ARM64 APK](https://github.com/dubr1k/GigaAMGUI/releases/tag/v3.3.0) after verifying SHA‑256 `543bffde8b516b69ee01ce2f3f6cf63ea2db166aa2ba34c08f460f16d1a90107`. The upstream release has corresponding licenses and sources.
+- CPU validation on C222: the official demo recording matched the exported FP32 graph and the 2240-frame padded mode token for token (83 tokens). This does **not** substitute for checking HTP precision, speed, or power on the phone.

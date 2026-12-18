@@ -32,6 +32,8 @@ data class AsrModelSpec(
     val extra: ModelFile? = null,
     /** Размер one-hot вектора языка: 0 — модель его не требует. */
     val languageSlots: Int = 0,
+    /** Experimental Qualcomm HTP for the v4 encoder only. */
+    val hexagon: Boolean = false,
 ) {
     val files: List<ModelFile> = listOfNotNull(primary, advance, decoder, joint, vocabulary, extra)
 

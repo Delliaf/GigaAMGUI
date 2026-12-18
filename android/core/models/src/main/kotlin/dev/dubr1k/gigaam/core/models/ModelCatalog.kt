@@ -200,6 +200,46 @@ object ModelCatalog {
         vocabulary = v4Vocabulary,
     )
 
+    private const val HEXAGON_MODEL_RELEASE = "https://github.com/Delliaf/GigaAMGUI/releases/download/hexagon-model-v1"
+
+    private val hexagonEncoder = ModelFile(
+        name = "hexagon_v4_encoder.onnx",
+        url = "$HEXAGON_MODEL_RELEASE/hexagon_v4_encoder.onnx",
+        sizeBytes = 952_205_456L,
+        sha256 = "fe04906c108ffc6d16bfc91df69c6e31b3f819615d6dff758067bec2bbdc0f37",
+    )
+
+    private val hexagonAdvance = ModelFile(
+        name = "hexagon_v4_advance.onnx",
+        url = "$HEXAGON_MODEL_RELEASE/hexagon_v4_advance.onnx",
+        sizeBytes = 6_414_730L,
+        sha256 = "55beaa5bab62ca58838bf085a7cab6f9a97f5c77deda5344c627a2642f3b3afc",
+    )
+
+    private val hexagonVocabulary = ModelFile(
+        name = "hexagon_v4_vocab.txt",
+        url = "$HEXAGON_MODEL_RELEASE/hexagon_v4_vocab.txt",
+        sizeBytes = 9_971L,
+        sha256 = "1ccdf115b97df53942a0ce2e9f8ca7b5b40e4683774201465ba9f29fcf44d713",
+    )
+
+    val v4Fp32 = AsrModelSpec(
+        key = "v4_fp32",
+        title = "GigaAM v4 FP32 (CPU)",
+        note = "Контроль качества, без квантования. Те же веса для режима Hexagon.",
+        kind = AsrModelKind.RNNT,
+        primary = hexagonEncoder,
+        advance = hexagonAdvance,
+        vocabulary = hexagonVocabulary,
+    )
+
+    val v4Hexagon = v4Fp32.copy(
+        key = "v4_hexagon",
+        title = "GigaAM v4 Hexagon (NPU)",
+        note = "Эксперимент: Qualcomm HTP для энкодера; декодер на CPU. Веса общие с FP32.",
+        hexagon = true,
+    )
+
     /**
      * Multilingual v2: 21 язык с пунктуацией и регистром, лучшее качество и
      * самый большой вес — требует телефона с запасом памяти.
@@ -254,7 +294,7 @@ object ModelCatalog {
     )
 
     val models: List<AsrModelSpec> =
-        listOf(v3Ctc, v3E2eRnnt, multilingualCtc, v4Rnnt, multilingualV2Rnnt, tinyAsr)
+        listOf(v3Ctc, v3E2eRnnt, multilingualCtc, v4Rnnt, multilingualV2Rnnt, tinyAsr, v4Fp32, v4Hexagon)
 
     val default: AsrModelSpec = v3Ctc
 

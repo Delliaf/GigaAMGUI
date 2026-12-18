@@ -56,6 +56,8 @@ internal class ApkClient(private val context: Context) {
     }
 
     fun latest(): ApkRelease? {
+        // Upstream APKs are signed for another package; never offer them to this fork.
+        if (BuildConfig.APPLICATION_ID != "dev.dubr1k.gigaam") return null
         val raw = read(ReleaseCatalog.LATEST) { input ->
             val out = ByteArrayOutputStream()
             val block = ByteArray(8192)

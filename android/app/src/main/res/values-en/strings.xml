@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">GigaAM GUI</string>
+    <string name="app_name">GigaAM Hexagon</string>
     <string name="model_russian">Russian</string>
     <string name="model_bilingual">Russian and English</string>
     <string name="model_multi">21 languages, no punctuation</string>
@@ -138,4 +138,8 @@
     <string name="edit_voice">Speaker (optional)</string>
     <string name="edit_words">Text</string>
     <string name="edit_blank">Enter text or reset your change.</string>
+    <string name="hexagon_probe">Test NPU</string>
+    <string name="hexagon_probe_running">Testing NPU…</string>
+    <string name="hexagon_probe_ok">Hexagon is available: the test ran with CPU fallback disabled.</string>
+    <string name="hexagon_probe_failed">NPU test failed: %1$s</string>
 </resources>

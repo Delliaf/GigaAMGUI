@@ -23,6 +23,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.GigaAM">
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
         <provider
             android:name=".share.ShareFileProvider"
             android:authorities="${applicationId}.fileprovider"

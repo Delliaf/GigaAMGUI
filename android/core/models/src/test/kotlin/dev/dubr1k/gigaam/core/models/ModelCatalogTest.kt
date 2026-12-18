@@ -9,8 +9,8 @@ import org.junit.Test
 class ModelCatalogTest {
 
     @Test
-    fun exposesSixModelsWithUniqueKeys() {
-        assertEquals(6, ModelCatalog.models.size)
+    fun exposesEightModelsWithUniqueKeys() {
+        assertEquals(8, ModelCatalog.models.size)
         assertEquals(
             ModelCatalog.models.size,
             ModelCatalog.models.map { it.key }.distinct().size,
@@ -23,9 +23,18 @@ class ModelCatalogTest {
                 "v4_rnnt",
                 "multilingual_v2_rnnt",
                 "tinyasr",
+                "v4_fp32",
+                "v4_hexagon",
             ),
             ModelCatalog.models.map { it.key },
         )
+    }
+
+    @Test
+    fun hexagonAndFp32UseIdenticalWeights() {
+        assertEquals(ModelCatalog.v4Fp32.files, ModelCatalog.v4Hexagon.files)
+        assertTrue(ModelCatalog.v4Hexagon.hexagon)
+        assertTrue(!ModelCatalog.v4Fp32.hexagon)
     }
 
     @Test

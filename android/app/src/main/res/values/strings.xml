@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">GigaAM GUI</string>
+    <string name="app_name">GigaAM Hexagon</string>
     <string name="model_russian">Русский</string>
     <string name="model_bilingual">Русский и английский</string>
     <string name="model_multi">21 язык, без пунктуации</string>
@@ -138,4 +138,8 @@
     <string name="edit_voice">Спикер (необязательно)</string>
     <string name="edit_words">Текст</string>
     <string name="edit_blank">Введите текст или сбросьте правку.</string>
+    <string name="hexagon_probe">Проверить NPU</string>
+    <string name="hexagon_probe_running">Проверяю NPU…</string>
+    <string name="hexagon_probe_ok">Hexagon доступен: тест выполнен без CPU.</string>
+    <string name="hexagon_probe_failed">NPU не прошёл тест: %1$s</string>
 </resources>

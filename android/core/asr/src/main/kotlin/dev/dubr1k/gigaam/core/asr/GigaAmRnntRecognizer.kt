@@ -22,23 +22,34 @@ class GigaAmRnntRecognizer(
     encoderPath: String,
     advancePath: String,
     private val vocabulary: Vocabulary,
-    intraOpThreads: Int = 2,
+    private val intraOpThreads: Int = 2,
     /** Размер one-hot вектора языка; 0 — энкодер его не требует (v4). */
     private val languageSlots: Int = 0,
     /** Слот языка: 0 — автоопределение, i+1 — i-й язык. */
     private val languageSlot: Int = 0,
+    private val encoderWindowFrames: Int? = null,
+    private val setupEncoder: ((OrtEnvironment, OrtSession.SessionOptions) -> Unit)? = null,
+    private val verifyEncoder: ((OrtSession) -> Unit)? = null,
 ) : Recognizer, AutoCloseable {
 
     private val environment: OrtEnvironment = OrtEnvironment.getEnvironment()
 
-    private val options = OrtSession.SessionOptions().apply {
+    private fun sessionOptions(): OrtSession.SessionOptions = OrtSession.SessionOptions().apply {
         setIntraOpNumThreads(intraOpThreads)
         setInterOpNumThreads(1)
         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
     }
 
-    private val encoder: OrtSession = environment.createSession(encoderPath, options)
-    private val advance: OrtSession = environment.createSession(advancePath, options)
+    private val encoder: OrtSession = sessionOptions().use { options ->
+        setupEncoder?.invoke(environment, options)
+        environment.createSession(encoderPath, options)
+    }
+    private val advance: OrtSession = try {
+        sessionOptions().use { environment.createSession(advancePath, it) }
+    } catch (failure: Exception) {
+        encoder.close()
+        throw failure
+    }
 
     /** Число мел-каналов, которое ждёт энкодер. */
     val melBins: Int = 64
@@ -60,18 +71,22 @@ class GigaAmRnntRecognizer(
         }
 
         // (frames, 64) → (1, 64, frames)
-        val input = FloatArray(melBins * frames)
+        val inputFrames = encoderWindowFrames ?: frames
+        require(frames <= inputFrames) {
+            "Окно длиннее профиля Hexagon. Выбери GigaAM v4 FP32 (CPU)."
+        }
+        val input = FloatArray(melBins * inputFrames)
         for (frame in 0 until frames) {
             val row = features[frame]
             for (mel in 0 until melBins) {
-                input[mel * frames + frame] = row[mel]
+                input[mel * inputFrames + frame] = row[mel]
             }
         }
 
         OnnxTensor.createTensor(
             environment,
             FloatBuffer.wrap(input),
-            longArrayOf(1, melBins.toLong(), frames.toLong()),
+            longArrayOf(1, melBins.toLong(), inputFrames.toLong()),
         ).use { signal ->
             OnnxTensor.createTensor(
                 environment,
@@ -91,12 +106,14 @@ class GigaAmRnntRecognizer(
 
                 try {
                 encoder.run(feed).use { encoded ->
+                    verifyEncoder?.invoke(encoder)
                     val encodedLength = (encoded.get("encoded_len").get() as OnnxTensor)
                     val head = (encoded.get("head_outputs").get() as OnnxTensor)
                     val stepCount = readFirst(encodedLength)
 
                     val projected = head.value as Array<Array<Array<FloatArray>>>
-                    val outputFrames = projected[0][0].size
+                    val outputFrames = if (encoderWindowFrames == null) projected[0][0].size
+                        else minOf(projected[0][0].size, stepCount.toInt())
 
                     for (fraction in fractions) {
                         val limit = (stepCount * fraction).toLong().coerceIn(1L, stepCount)
@@ -169,6 +186,5 @@ class GigaAmRnntRecognizer(
     override fun close() {
         encoder.close()
         advance.close()
-        options.close()
     }
 }

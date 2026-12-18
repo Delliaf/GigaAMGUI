@@ -1,0 +1,14 @@
+{
+  "hexagon_v4_encoder.onnx": {
+    "size": 952205456,
+    "sha256": "fe04906c108ffc6d16bfc91df69c6e31b3f819615d6dff758067bec2bbdc0f37"
+  },
+  "hexagon_v4_advance.onnx": {
+    "size": 6414730,
+    "sha256": "55beaa5bab62ca58838bf085a7cab6f9a97f5c77deda5344c627a2642f3b3afc"
+  },
+  "hexagon_v4_vocab.txt": {
+    "size": 9971,
+    "sha256": "1ccdf115b97df53942a0ce2e9f8ca7b5b40e4683774201465ba9f29fcf44d713"
+  }
+}

@@ -13,21 +13,23 @@ android {
     sourceSets["main"].assets.directories.add("../../src/services/updates/keys")
 
     defaultConfig {
-        applicationId = "dev.dubr1k.gigaam"
+        applicationId = "dev.delliaf.gigaam.npu"
         minSdk = 28
         targetSdk = 36
         versionCode = 3080100
-        versionName = "3.8.1"
+        versionName = "3.8.1-hexagon.1"
     }
 
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-            isUniversalApk = true
+            include("arm64-v8a")
+            isUniversalApk = false
         }
     }
+
+    packaging.jniLibs.useLegacyPackaging = true
 
     buildTypes {
         release {
@@ -85,6 +87,8 @@ dependencies {
     implementation(project(":core:diarization"))
     implementation(project(":core:tinyasr"))
     implementation(libs.onnxruntime.android)
+    implementation("com.qualcomm.qti:onnxruntime-android-qnn:2.9.0")
+    implementation("com.qualcomm.qti:qnn-runtime:2.53.0")
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

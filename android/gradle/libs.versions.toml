@@ -12,7 +12,7 @@ robolectric = "4.16"
 roborazzi = "1.50.0"
 kotlinxCoroutines = "1.10.2"
 jtransforms = "3.2"
-onnxruntime = "1.32.0"
+onnxruntime = "1.30.0"
 serializationJson = "1.13.0"
 
 [libraries]

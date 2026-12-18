@@ -63,6 +63,12 @@ import dev.dubr1k.gigaam.core.models.ModelCatalog
 import dev.dubr1k.gigaam.core.tinyasr.TinyAsrLanguage
 import dev.dubr1k.gigaam.models.ModelOption
 import dev.dubr1k.gigaam.transcription.JobModel
+import dev.dubr1k.gigaam.transcription.HexagonEncoder
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.selection.toggleable
 import dev.dubr1k.gigaam.models.DownloadTitle
 import dev.dubr1k.gigaam.models.ModelsState
@@ -99,6 +105,11 @@ fun ModelsScreen(
     allowRemoval: Boolean = true,
     onChangeDirectory: ((java.io.File) -> Unit)? = null,
 ) {
+
+    val probeContext = LocalContext.current.applicationContext
+    val probeScope = rememberCoroutineScope()
+    var probeRunning by androidx.compose.runtime.remember { mutableStateOf(false) }
+    var probeResult by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Диалог подтверждения один на экран: ключ модели или метка спикеров.
     var confirmRemoval by rememberSaveable { mutableStateOf<String?>(null) }
@@ -148,6 +159,34 @@ fun ModelsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp),
             )
+
+            TextButton(
+                enabled = allowRemoval && !probeRunning,
+                onClick = {
+                    probeRunning = true
+                    probeResult = null
+                    probeScope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                val bytes = probeContext.assets.open("htp_smoke.onnx").use { it.readBytes() }
+                                HexagonEncoder.smoke(bytes)
+                            }
+                            probeResult = probeContext.getString(R.string.hexagon_probe_ok)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            probeResult = probeContext.getString(R.string.hexagon_probe_failed, e.message ?: e.javaClass.simpleName)
+                        } catch (e: LinkageError) {
+                            probeResult = probeContext.getString(R.string.hexagon_probe_failed, e.message ?: e.javaClass.simpleName)
+                        } finally {
+                            probeRunning = false
+                        }
+                    }
+                },
+            ) {
+                Text(stringResource(if (probeRunning) R.string.hexagon_probe_running else R.string.hexagon_probe))
+            }
+            probeResult?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 
             // Почему кнопки «Удалить» неактивны: без объяснения серый текст
             // читается как ошибка интерфейса.
