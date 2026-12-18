@@ -142,4 +142,5 @@
     <string name="hexagon_probe_running">Проверяю NPU…</string>
     <string name="hexagon_probe_ok">Подтверждена работа NPU. События профиля: Hexagon %1$d, CPU %2$d.</string>
     <string name="hexagon_probe_failed">NPU не прошёл тест: %1$s</string>
+    <string name="state_preparing_model">Подготовка модели</string>
 </resources>

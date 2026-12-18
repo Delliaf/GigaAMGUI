@@ -71,10 +71,14 @@ internal fun Context.display(): Display {
                 SpeakerStage.EMBEDDINGS -> R.string.speaker_features
                 SpeakerStage.CLUSTERING -> R.string.speaker_groups
                 SpeakerStage.ASSIGNMENT -> R.string.speaker_assign
-                null -> if (state.saving) R.string.state_saving else R.string.state_transcribing
+                null -> when {
+                    state.preparingModel -> R.string.state_preparing_model
+                    state.saving -> R.string.state_saving
+                    else -> R.string.state_transcribing
+                }
             }
             val progress = when {
-                state.saving -> null
+                state.saving || state.preparingModel -> null
                 stage != null -> if (stage.total > 0) 100 * stage.completed / stage.total else null
                 else -> (state.progress * 100).toInt()
             }

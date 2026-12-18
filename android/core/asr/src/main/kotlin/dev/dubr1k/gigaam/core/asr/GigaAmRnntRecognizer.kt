@@ -139,8 +139,9 @@ class GigaAmRnntRecognizer(
                         val limit = (stepCount * fraction).toLong().coerceIn(1L, stepCount)
                         OnnxTensor.createTensor(environment, LongBuffer.wrap(longArrayOf(limit)), longArrayOf(1)).use { lengths ->
                             val prefixStart = System.nanoTime()
+                            trace?.invoke("DECODER_PREFIX_BEGIN")
                             advance.run(mapOf("projected" to head, "lengths" to lengths)).use { result ->
-                                trace?.invoke("DECODER_PREFIX cpu=true frames=" + limit + " ms=" + ms(prefixStart))
+                                trace?.invoke("DECODER_PREFIX_END cpu=true frames=" + limit + " ms=" + ms(prefixStart))
                                 emit(vocabulary.render(readTokens(result.get("tokens").get() as OnnxTensor).toList()))
                             }
                         }

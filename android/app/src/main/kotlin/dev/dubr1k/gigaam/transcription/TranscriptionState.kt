@@ -44,6 +44,7 @@ sealed interface TranscriptionState {
         val partial: String = "",
         val speakers: SpeakerProgress? = null,
         val saving: Boolean = false,
+        val preparingModel: Boolean = false,
     ) : TranscriptionState {
         val progress: Float
             get() = if (durationSeconds <= 0.0) 0f else (processedSeconds / durationSeconds).toFloat().coerceIn(0f, 1f)

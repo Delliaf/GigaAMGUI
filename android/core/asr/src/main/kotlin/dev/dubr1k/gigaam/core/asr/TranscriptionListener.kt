@@ -8,6 +8,9 @@ package dev.dubr1k.gigaam.core.asr
  * состояние через свои механизмы, а не рисовать напрямую.
  */
 interface TranscriptionListener {
+    /** Model session preparation is not progress through the audio file. */
+    fun onPreparingModel(preparing: Boolean) {}
+
     /** Сколько секунд исходного файла уже обработано. */
     fun onProgress(processedSeconds: Double) {}
 

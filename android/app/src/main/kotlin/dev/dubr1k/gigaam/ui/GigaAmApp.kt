@@ -358,14 +358,18 @@ fun GigaAmApp(
                     SpeakerStage.EMBEDDINGS -> R.string.speaker_features
                     SpeakerStage.CLUSTERING -> R.string.speaker_groups
                     SpeakerStage.ASSIGNMENT -> R.string.speaker_assign
-                    null -> if (state.saving) R.string.state_saving else R.string.state_transcribing
+                    null -> when {
+                        state.preparingModel -> R.string.state_preparing_model
+                        state.saving -> R.string.state_saving
+                        else -> R.string.state_transcribing
+                    }
                 }),
                 fileName = state.fileName,
                 modelLabel = state.modelLabel,
                 index = state.index,
                 total = state.total,
                 progress = when {
-                    state.saving -> null
+                    state.saving || state.preparingModel -> null
                     state.speakers != null -> state.speakers.run {
                         if (total > 0) completed.toFloat() / total else null
                     }

@@ -189,7 +189,10 @@ fun ModelsScreen(
                 Text(stringResource(if (probeRunning) R.string.hexagon_probe_running else R.string.hexagon_probe))
             }
             probeResult?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            dev.dubr1k.gigaam.diagnostics.DiagnosticsControls()
+            Row {
+                dev.dubr1k.gigaam.diagnostics.DiagnosticsControls()
+                dev.dubr1k.gigaam.benchmark.BenchmarkControls(allowRemoval && state !is ModelsState.Downloading && state !is ModelsState.Checking)
+            }
 
             // Почему кнопки «Удалить» неактивны: без объяснения серый текст
             // читается как ошибка интерфейса.

@@ -142,4 +142,5 @@
     <string name="hexagon_probe_running">Testing NPU…</string>
     <string name="hexagon_probe_ok">NPU confirmed. Profile events: Hexagon %1$d, CPU %2$d.</string>
     <string name="hexagon_probe_failed">NPU test failed: %1$s</string>
+    <string name="state_preparing_model">Preparing model</string>
 </resources>

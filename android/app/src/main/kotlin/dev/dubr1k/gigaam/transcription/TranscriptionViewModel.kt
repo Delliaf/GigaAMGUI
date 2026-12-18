@@ -325,6 +325,12 @@ open class TranscriptionViewModel(
                             if (_state.compareAndSet(progress, next)) progress = next
                         }
 
+                        override fun onPreparingModel(preparing: Boolean) {
+                            ensureActive()
+                            val next = progress.copy(preparingModel = preparing)
+                            if (_state.compareAndSet(progress, next)) progress = next
+                        }
+
                         override fun onProgress(processedSeconds: Double) {
                             publish(processedSeconds)
                         }

@@ -15,7 +15,7 @@ import java.io.File
  * Qualcomm HTP runs only the encoder. Unsupported shape/control operators can
  * stay on CPU, but an entirely CPU execution is an error, not a successful NPU run.
  */
-internal class HexagonEncoder(private val context: Context) {
+internal class HexagonEncoder(private val context: Context, private val observe: ((String) -> Unit)? = null) {
     private val cache = context.cacheDir
     private var verified = false
     private var failed = false
@@ -32,7 +32,9 @@ internal class HexagonEncoder(private val context: Context) {
         check(!failed) { "Энкодер на Hexagon не подтверждён. Выбери режим CPU." }
         if (verified) return
         val counts = profileCounts(session, "encoder")
-        Diagnostics.event("HTP_ENCODER_PROFILE qnn=" + counts.first + " cpu=" + counts.second)
+        val summary = "HTP_ENCODER_PROFILE qnn=" + counts.first + " cpu=" + counts.second
+        Diagnostics.event(summary)
+        observe?.invoke(summary)
         failed = counts.first == 0
         check(!failed) { "Энкодер не выполнил ни одного узла на Hexagon. Выбери GigaAM v4 FP32 (CPU)." }
         verified = true

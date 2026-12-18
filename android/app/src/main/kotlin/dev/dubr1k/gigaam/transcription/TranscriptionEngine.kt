@@ -45,10 +45,23 @@ class TranscriptionEngine(
     /** Пути к моделям диаризации, если они на диске. */
     private val diarizationPaths: () -> Pair<String, String>? = { null },
     private val currentRoot: () -> java.io.File = { root },
+    private val observe: ((String) -> Unit)? = null,
 ) : AutoCloseable {
 
     private val decoder = AudioImport(context)
     private val appContext = context.applicationContext
+    private fun trace(event: String) {
+        observe?.invoke(event)
+        Diagnostics.event(event)
+    }
+    private inline fun <T> initialize(listener: TranscriptionListener?, block: () -> T): T {
+        listener?.onPreparingModel(true)
+        trace("MODEL_INIT_BEGIN")
+        try { return block() } finally {
+            trace("MODEL_INIT_END")
+            listener?.onPreparingModel(false)
+        }
+    }
     private var recognizer: Recognizer? = null
     private var vad: SileroVad? = null
     private var pipeline: TranscriptionPipeline? = null
@@ -73,16 +86,17 @@ class TranscriptionEngine(
     fun transcribe(model: JobModel, clip: AudioClip, listener: TranscriptionListener? = null): Transcript =
         Diagnostics.timed("TRANSCRIBE", "model=" + model.spec.key + " samples=" + clip.samples.size + " rate=" + clip.sampleRate) {
         Diagnostics.event("ENGINE reused=" + (builtFor == model))
+        observe?.invoke("BENCH_REUSE ready=" + (builtFor == model))
         if (builtFor != model) reset()
 
         if (model.spec.kind == AsrModelKind.TINY_ASR) {
-            val engine = tinyAsr ?: buildTiny(model).also {
+            val engine = tinyAsr ?: initialize(listener) { buildTiny(model) }.also {
                 tinyAsr = it
                 builtFor = model
             }
             engine.transcribe(clip.samples, clip.samples.size.toDouble() / clip.sampleRate, listener)
         } else {
-            val engine = pipeline ?: buildPipeline(model.spec).also {
+            val engine = pipeline ?: initialize(listener) { buildPipeline(model.spec) }.also {
                 pipeline = it
                 builtFor = model
             }
@@ -136,12 +150,13 @@ class TranscriptionEngine(
         var stage: String? = null
         val turns = speakerEngine.diarize(clip.samples, clip.sampleRate, count) { update ->
             val current = update.stage.toString()
-            if (stage != current) { stage = current; Diagnostics.event("DIARIZATION_STAGE stage=" + current) }
+            if (stage != current) { stage = current; trace("DIARIZATION_STAGE stage=" + current) }
+            observe?.invoke("DIARIZATION_TICK")
             progress(update)
         }
         Diagnostics.event("DIARIZATION_TURNS count=" + turns.size)
         if (turns.isEmpty()) return@timed transcript
-        Diagnostics.event("DIARIZATION_STAGE stage=ASSIGNMENT")
+        trace("DIARIZATION_STAGE stage=ASSIGNMENT")
         transcript.alignSpeakers(turns, prefixes = { segment, fractions ->
             progress(SpeakerProgress(dev.dubr1k.gigaam.core.diarization.SpeakerStage.ASSIGNMENT))
             if (model.spec.kind != AsrModelKind.RNNT || model.spec.splitRnnt) null else {
@@ -176,7 +191,7 @@ class TranscriptionEngine(
         val vocabulary = Vocabulary.parse(vocabularyFile.readText())
 
         Diagnostics.event("MODEL_READY key=" + spec.key + " files=" + spec.files.joinToString(",") { it.name + ":" + it.sizeBytes })
-        val hexagon = if (spec.hexagon) HexagonEncoder(appContext) else null
+        val hexagon = if (spec.hexagon) HexagonEncoder(appContext, observe) else null
         val engine: Recognizer = when (spec.kind) {
             AsrModelKind.CTC -> GigaAmCtcRecognizer(models.primary.absolutePath, vocabulary)
 
@@ -202,7 +217,7 @@ class TranscriptionEngine(
                     encoderWindowFrames = hexagon?.let { HexagonEncoder.FRAMES },
                     setupEncoder = hexagon?.let { it::configure },
                     verifyEncoder = hexagon?.let { it::verify },
-                    trace = Diagnostics::event,
+                    trace = ::trace,
                     verboseOrt = Diagnostics.enabled,
                 )
             }
@@ -222,7 +237,7 @@ class TranscriptionEngine(
             recognizer = engine,
             vad = vadDetector,
             sampleRate = Resampler.TARGET_RATE,
-            trace = Diagnostics::event,
+            trace = ::trace,
         )
     }
 
