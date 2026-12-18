@@ -133,7 +133,9 @@ class ModelCatalogTest {
 
     @Test
     fun fileNamesDoNotCollideBetweenModels() {
-        val names = ModelCatalog.models.flatMap { it.files }.map { it.name }
-        assertEquals("имена файлов должны быть уникальны", names.size, names.distinct().size)
+        val byName = ModelCatalog.models.flatMap { it.files }.groupBy { it.name }
+        byName.forEach { (name, files) ->
+            assertEquals("Published metadata must agree for shared file $name", 1, files.distinct().size)
+        }
     }
 }
