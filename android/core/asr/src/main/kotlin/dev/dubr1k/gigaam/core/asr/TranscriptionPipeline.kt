@@ -18,6 +18,7 @@ class TranscriptionPipeline(
     private val vad: VadDetector? = null,
     private val sampleRate: Int = VadSegmentation.SAMPLE_RATE,
     private val fallbackWindowSeconds: Double = 20.0,
+    private val trace: ((String) -> Unit)? = null,
 ) {
 
     /**
@@ -28,14 +29,29 @@ class TranscriptionPipeline(
         val duration = clip.samples.size.toDouble() / clip.sampleRate
         if (clip.samples.isEmpty()) return Transcript(emptyList(), 0.0)
 
+        val vadStart = System.nanoTime()
+        trace?.invoke("WINDOWING_BEGIN mode=" + if (vad == null) "fixed" else "vad")
         val regions = speechRegions(clip)
-        val segments = regions.mapNotNull { region ->
+        trace?.invoke("WINDOWING_END windows=" + regions.size + " ms=" + ms(vadStart))
+        val segments = regions.mapIndexedNotNull { index, region ->
+            val start = System.nanoTime()
             val window = slice(clip, region)
-            if (window.isEmpty()) return@mapNotNull null
+            trace?.invoke("WINDOW_BEGIN index=" + index + " from_s=" + region.startSeconds +
+                " to_s=" + region.endSeconds + " samples=" + window.size)
+            if (window.isEmpty()) {
+                trace?.invoke("WINDOW_SKIP index=" + index + " reason=empty_pcm")
+                return@mapIndexedNotNull null
+            }
             val windowFeatures = features.extract(window)
-            if (windowFeatures.isEmpty()) return@mapNotNull null
+            trace?.invoke("FEATURES_END index=" + index + " frames=" + windowFeatures.size + " ms=" + ms(start))
+            if (windowFeatures.isEmpty()) {
+                trace?.invoke("WINDOW_SKIP index=" + index + " reason=empty_features")
+                return@mapIndexedNotNull null
+            }
             val result = recognizer.recognize(windowFeatures)
-            if (result.text.isBlank()) return@mapNotNull null
+            trace?.invoke("WINDOW_END index=" + index + " tokens=" + result.tokens.size +
+                " encoded_frames=" + result.outputFrames + " ms=" + ms(start) + " blank=" + result.text.isBlank())
+            if (result.text.isBlank()) return@mapIndexedNotNull null
             val segment = TranscriptSegment(
                 startSeconds = region.startSeconds,
                 endSeconds = region.endSeconds,
@@ -56,16 +72,19 @@ class TranscriptionPipeline(
         return rnnt.prefixTexts(features.extract(window), fractions)
     }
 
+    private fun ms(start: Long): Long = (System.nanoTime() - start) / 1_000_000L
+
     private fun speechRegions(clip: AudioClip): List<SpeechRegion> {
         val source = vad ?: return fixedWindows(clip)
         val probabilities = source.speechProbabilities(clip.samples, clip.sampleRate)
+        trace?.invoke("VAD_RESULT frames=" + probabilities.size)
         if (probabilities.isEmpty()) return fixedWindows(clip)
 
         val regions = SpeechRegionMerger.merge(
             VadSegmentation.speechRegions(probabilities, waveformLength = clip.samples.size.toLong()),
             audioDuration = clip.samples.size.toDouble() / sampleRate,
         )
-        return regions.ifEmpty { fixedWindows(clip) }
+        return regions.ifEmpty { trace?.invoke("VAD_EMPTY use=fixed_windows"); fixedWindows(clip) }
     }
 
     private fun fixedWindows(clip: AudioClip): List<SpeechRegion> {

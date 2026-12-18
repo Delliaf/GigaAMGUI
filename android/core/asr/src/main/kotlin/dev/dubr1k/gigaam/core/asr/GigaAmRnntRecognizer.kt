@@ -30,6 +30,8 @@ class GigaAmRnntRecognizer(
     private val encoderWindowFrames: Int? = null,
     private val setupEncoder: ((OrtEnvironment, OrtSession.SessionOptions) -> Unit)? = null,
     private val verifyEncoder: ((OrtSession) -> Unit)? = null,
+    private val trace: ((String) -> Unit)? = null,
+    private val verboseOrt: Boolean = false,
 ) : Recognizer, AutoCloseable {
 
     private val environment: OrtEnvironment = OrtEnvironment.getEnvironment()
@@ -38,18 +40,32 @@ class GigaAmRnntRecognizer(
         setIntraOpNumThreads(intraOpThreads)
         setInterOpNumThreads(1)
         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        if (verboseOrt) {
+            setSessionLogLevel(ai.onnxruntime.OrtLoggingLevel.ORT_LOGGING_LEVEL_VERBOSE)
+            setSessionLogVerbosityLevel(1)
+        }
     }
 
     private val encoder: OrtSession = sessionOptions().use { options ->
         setupEncoder?.invoke(environment, options)
-        environment.createSession(encoderPath, options)
+        tracedSession("ENCODER_SESSION", if (encoderWindowFrames == null) "cpu" else "htp") {
+            environment.createSession(encoderPath, options)
+        }
     }
     private val advance: OrtSession = try {
-        sessionOptions().use { environment.createSession(advancePath, it) }
+        sessionOptions().use { options -> tracedSession("DECODER_SESSION", "cpu") { environment.createSession(advancePath, options) } }
     } catch (failure: Exception) {
         encoder.close()
         throw failure
     }
+
+    private fun <T> tracedSession(stage: String, backend: String, block: () -> T): T {
+        val start = System.nanoTime()
+        trace?.invoke(stage + "_BEGIN backend=" + backend)
+        return block().also { trace?.invoke(stage + "_END ms=" + ms(start)) }
+    }
+
+    private fun ms(start: Long): Long = (System.nanoTime() - start) / 1_000_000L
 
     /** Число мел-каналов, которое ждёт энкодер. */
     val melBins: Int = 64
@@ -105,11 +121,15 @@ class GigaAmRnntRecognizer(
                 }
 
                 try {
+                val encoderStart = System.nanoTime()
+                trace?.invoke("ENCODER_RUN_BEGIN true_frames=" + frames + " tensor_frames=" + inputFrames)
                 encoder.run(feed).use { encoded ->
+                    trace?.invoke("ENCODER_RUN_END ms=" + ms(encoderStart))
                     verifyEncoder?.invoke(encoder)
                     val encodedLength = (encoded.get("encoded_len").get() as OnnxTensor)
                     val head = (encoded.get("head_outputs").get() as OnnxTensor)
                     val stepCount = readFirst(encodedLength)
+                    trace?.invoke("ENCODER_OUTPUT frames=" + stepCount + " prefixes=" + fractions.size)
 
                     val projected = head.value as Array<Array<Array<FloatArray>>>
                     val outputFrames = if (encoderWindowFrames == null) projected[0][0].size
@@ -118,7 +138,9 @@ class GigaAmRnntRecognizer(
                     for (fraction in fractions) {
                         val limit = (stepCount * fraction).toLong().coerceIn(1L, stepCount)
                         OnnxTensor.createTensor(environment, LongBuffer.wrap(longArrayOf(limit)), longArrayOf(1)).use { lengths ->
+                            val prefixStart = System.nanoTime()
                             advance.run(mapOf("projected" to head, "lengths" to lengths)).use { result ->
+                                trace?.invoke("DECODER_PREFIX cpu=true frames=" + limit + " ms=" + ms(prefixStart))
                                 emit(vocabulary.render(readTokens(result.get("tokens").get() as OnnxTensor).toList()))
                             }
                         }
@@ -128,7 +150,10 @@ class GigaAmRnntRecognizer(
                         LongBuffer.wrap(longArrayOf(stepCount)),
                         longArrayOf(1),
                     ).use { lengths ->
+                        val decoderStart = System.nanoTime()
+                        trace?.invoke("DECODER_RUN_BEGIN backend=cpu frames=" + stepCount)
                         advance.run(mapOf("projected" to head, "lengths" to lengths)).use { result ->
+                            trace?.invoke("DECODER_RUN_END ms=" + ms(decoderStart))
                             val tokens = readTokens(result.get("tokens").get() as OnnxTensor)
                             return RecognitionResult(
                                 tokens = tokens,

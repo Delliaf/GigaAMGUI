@@ -102,6 +102,18 @@ class TranscriptionPipelineTest {
     }
 
     @Test
+    fun diagnosticsRecordWindowTimingWithoutRecognizedText() {
+        val events = mutableListOf<String>()
+        val pipeline = TranscriptionPipeline(RecordingRecognizer(), trace = { events += it })
+        val result = pipeline.transcribe(clip(1.0))
+        assertTrue(result.text.isNotBlank())
+        assertTrue(events.any { it.startsWith("WINDOWING_BEGIN") })
+        assertTrue(events.any { it.startsWith("FEATURES_END") })
+        assertTrue(events.any { it.startsWith("WINDOW_END") && it.contains("ms=") })
+        assertTrue(events.none { it.contains(result.text) })
+    }
+
+    @Test
     fun joinsSegmentTextsWithSpaces() {
         val transcript = TranscriptionPipeline(RecordingRecognizer(), vad = FixedVad(twoSpeechSpans()))
             .transcribe(clip(30.08))

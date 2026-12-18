@@ -2,6 +2,7 @@ package dev.dubr1k.gigaam.transcription
 
 import dev.dubr1k.gigaam.core.diarization.SpeakerProgress
 import android.content.Context
+import dev.dubr1k.gigaam.diagnostics.Diagnostics
 import dev.dubr1k.gigaam.R
 import dev.dubr1k.gigaam.audio.AudioImport
 import dev.dubr1k.gigaam.core.asr.GigaAmCtcRecognizer
@@ -57,20 +58,24 @@ class TranscriptionEngine(
      * Запись диктофона — это уже WAV 16 кГц моно, её не нужно прогонять через
      * MediaExtractor: читаем заголовок и берём образцы как есть.
      */
-    fun decode(source: QueuedFile): AudioClip {
+    fun decode(source: QueuedFile): AudioClip = Diagnostics.timed(
+        "AUDIO_DECODE", if (source.file == null) "source=user_selection" else "source=recording",
+    ) {
         val recorded = source.file
-        if (recorded == null) return decoder.decode(source.uri)
-
-        val clip = WavDecoder().decode(recorded.readBytes())
-        if (clip.sampleRate == Resampler.TARGET_RATE) return clip
-        return Resampler().resample(clip.samples, clip.sampleRate, Resampler.TARGET_RATE)
+        val clip = if (recorded == null) decoder.decode(source.uri) else WavDecoder().decode(recorded.readBytes())
+        val result = if (recorded == null || clip.sampleRate == Resampler.TARGET_RATE) clip
+            else Resampler().resample(clip.samples, clip.sampleRate, Resampler.TARGET_RATE)
+        Diagnostics.event("PCM_READY rate=" + result.sampleRate + " samples=" + result.samples.size)
+        result
     }
 
     @Synchronized
-    fun transcribe(model: JobModel, clip: AudioClip, listener: TranscriptionListener? = null): Transcript {
+    fun transcribe(model: JobModel, clip: AudioClip, listener: TranscriptionListener? = null): Transcript =
+        Diagnostics.timed("TRANSCRIBE", "model=" + model.spec.key + " samples=" + clip.samples.size + " rate=" + clip.sampleRate) {
+        Diagnostics.event("ENGINE reused=" + (builtFor == model))
         if (builtFor != model) reset()
 
-        return if (model.spec.kind == AsrModelKind.TINY_ASR) {
+        if (model.spec.kind == AsrModelKind.TINY_ASR) {
             val engine = tinyAsr ?: buildTiny(model).also {
                 tinyAsr = it
                 builtFor = model
@@ -121,16 +126,23 @@ class TranscriptionEngine(
         transcript: Transcript,
         count: Int?,
         progress: (SpeakerProgress) -> Unit,
-    ): Transcript {
+    ): Transcript = Diagnostics.timed("DIARIZATION", "samples=" + clip.samples.size + " requested_speakers=" + count) {
         val paths = diarizationPaths() ?: throw LocalizedError(R.string.diarization_requires_download)
         val speakerEngine = diarizer ?: Diarizer(
             segmentationPath = paths.first,
             embeddingPath = paths.second,
         ).also { diarizer = it }
 
-        val turns = speakerEngine.diarize(clip.samples, clip.sampleRate, count, progress)
-        if (turns.isEmpty()) return transcript
-        return transcript.alignSpeakers(turns, prefixes = { segment, fractions ->
+        var stage: String? = null
+        val turns = speakerEngine.diarize(clip.samples, clip.sampleRate, count) { update ->
+            val current = update.stage.toString()
+            if (stage != current) { stage = current; Diagnostics.event("DIARIZATION_STAGE stage=" + current) }
+            progress(update)
+        }
+        Diagnostics.event("DIARIZATION_TURNS count=" + turns.size)
+        if (turns.isEmpty()) return@timed transcript
+        Diagnostics.event("DIARIZATION_STAGE stage=ASSIGNMENT")
+        transcript.alignSpeakers(turns, prefixes = { segment, fractions ->
             progress(SpeakerProgress(dev.dubr1k.gigaam.core.diarization.SpeakerStage.ASSIGNMENT))
             if (model.spec.kind != AsrModelKind.RNNT || model.spec.splitRnnt) null else {
                 if (builtFor != model) reset()
@@ -163,6 +175,7 @@ class TranscriptionEngine(
             ?: throw LocalizedError(R.string.error_no_vocabulary, listOf(models.spec.title))
         val vocabulary = Vocabulary.parse(vocabularyFile.readText())
 
+        Diagnostics.event("MODEL_READY key=" + spec.key + " files=" + spec.files.joinToString(",") { it.name + ":" + it.sizeBytes })
         val hexagon = if (spec.hexagon) HexagonEncoder(appContext) else null
         val engine: Recognizer = when (spec.kind) {
             AsrModelKind.CTC -> GigaAmCtcRecognizer(models.primary.absolutePath, vocabulary)
@@ -189,6 +202,8 @@ class TranscriptionEngine(
                     encoderWindowFrames = hexagon?.let { HexagonEncoder.FRAMES },
                     setupEncoder = hexagon?.let { it::configure },
                     verifyEncoder = hexagon?.let { it::verify },
+                    trace = Diagnostics::event,
+                    verboseOrt = Diagnostics.enabled,
                 )
             }
 
@@ -207,12 +222,14 @@ class TranscriptionEngine(
             recognizer = engine,
             vad = vadDetector,
             sampleRate = Resampler.TARGET_RATE,
+            trace = Diagnostics::event,
         )
     }
 
     /** Сбросить загруженные сессии: нужно после смены модели. */
     @Synchronized
     fun reset() {
+        Diagnostics.event("ENGINE_RESET")
         runCatching { (recognizer as? AutoCloseable)?.close() }
         runCatching { vad?.close() }
         recognizer = null

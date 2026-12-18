@@ -1,5 +1,7 @@
 package dev.dubr1k.gigaam.models
 
+import dev.dubr1k.gigaam.diagnostics.Diagnostics
+
 import dev.dubr1k.gigaam.R
 import dev.dubr1k.gigaam.core.models.ModelCatalog
 import dev.dubr1k.gigaam.core.models.ModelFile
@@ -24,19 +26,31 @@ class ModelDownloader(private val verifier: ModelVerifier) {
         files: List<ModelFile> = ModelCatalog.all,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ) {
+        Diagnostics.event("MODEL_DOWNLOAD_BATCH files=" + files.size)
         verifier.ensureDirectory()
         val total = ModelCatalog.totalSize(files)
         var completed = 0L
 
         for (model in files) {
             if (verifier.state(model).valid) {
+                Diagnostics.event("MODEL_FILE_CACHED name=" + model.name + " bytes=" + model.sizeBytes)
                 completed += model.sizeBytes
                 onProgress(completed, total)
                 continue
             }
 
             val base = completed
-            downloadOne(model) { bytes -> onProgress(base + bytes, total) }
+            Diagnostics.timed("MODEL_DOWNLOAD", "name=" + model.name + " expected_bytes=" + model.sizeBytes) {
+                var lastLog = 0L
+                downloadOne(model) { bytes ->
+                    if (bytes - lastLog >= 64L * 1024 * 1024) {
+                        Diagnostics.event("MODEL_DOWNLOAD_PROGRESS name=" + model.name + " bytes=" + bytes)
+                        lastLog = bytes
+                    }
+                    onProgress(base + bytes, total)
+                }
+                Diagnostics.event("MODEL_FILE_VERIFIED name=" + model.name + " sha256=" + model.sha256)
+            }
             completed += model.sizeBytes
             onProgress(completed, total)
         }
@@ -165,6 +179,7 @@ class ModelDownloader(private val verifier: ModelVerifier) {
             if (fromByte > 0L) connection.setRequestProperty("Range", "bytes=$fromByte-")
 
             val code = connection.responseCode
+            Diagnostics.event("MODEL_HTTP status=" + code + " requested_offset=" + fromByte)
             if (code in REDIRECT_CODES) {
                 val location = connection.getHeaderField("Location")
                 connection.disconnect()

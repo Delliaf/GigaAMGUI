@@ -175,8 +175,10 @@ fun ModelsScreen(
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
+                            dev.dubr1k.gigaam.diagnostics.Diagnostics.error("NPU_PROBE", e)
                             probeResult = probeContext.getString(R.string.hexagon_probe_failed, e.message ?: e.javaClass.simpleName)
                         } catch (e: LinkageError) {
+                            dev.dubr1k.gigaam.diagnostics.Diagnostics.error("NPU_PROBE", e)
                             probeResult = probeContext.getString(R.string.hexagon_probe_failed, e.message ?: e.javaClass.simpleName)
                         } finally {
                             probeRunning = false
@@ -187,6 +189,7 @@ fun ModelsScreen(
                 Text(stringResource(if (probeRunning) R.string.hexagon_probe_running else R.string.hexagon_probe))
             }
             probeResult?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            dev.dubr1k.gigaam.diagnostics.DiagnosticsControls()
 
             // Почему кнопки «Удалить» неактивны: без объяснения серый текст
             // читается как ошибка интерфейса.

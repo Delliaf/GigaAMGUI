@@ -47,6 +47,7 @@ open class GigaApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        dev.dubr1k.gigaam.diagnostics.Diagnostics.init(this)
         scope.launch {
             recovery.value = withContext(Dispatchers.IO) {
                 dev.dubr1k.gigaam.updates.ApkClient(this@GigaApplication).cleanInstalled(BuildConfig.VERSION_CODE.toLong())
