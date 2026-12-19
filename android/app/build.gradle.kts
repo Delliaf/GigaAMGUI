@@ -16,8 +16,8 @@ android {
         applicationId = "dev.delliaf.gigaam.npu"
         minSdk = 28
         targetSdk = 36
-        versionCode = 3080103
-        versionName = "3.8.1-hexagon.4"
+        versionCode = 3080104
+        versionName = "3.8.1-hexagon.5"
     }
 
     splits {

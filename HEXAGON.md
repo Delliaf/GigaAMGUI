@@ -26,3 +26,26 @@ In Models, open **Журнал / Diagnostics**, enable detailed capture, repeat 
 Open Models → **Бенчмарк CPU / NPU**, pick a recording up to 3 minutes, and select comparison or an individual sustained test. Both runs use one decoded PCM clip and identical E2E weights. Each backend creates its own session once and reuses it on warm passes. The report includes wall time, process CPU time, per-stage CPU and wall time, process PSS snapshots, battery sensor temperature and Android thermal status. Charge-counter energy is whole-phone and approximate, and not extrapolated if charging or too small to register. Soak mode repeats one backend for about two minutes after initialization; it stops at phase/window boundaries when Android reports severe throttling or battery temperature reaches 43 °C. For comparison, use the same conditions and let the phone cool between soak runs. No compiled-artifact disk caching is enabled.
 
 The progress screen and notification show **Подготовка модели** with an indeterminate indicator before ASR progress starts. No speed or energy number is asserted until it is measured on the phone.
+
+The last completed benchmark is saved locally, survives closing the dialog, and can be shared from the fixed TXT button. It is also included in an exported diagnostics ZIP. Only the most recent report is kept; no audio or transcript is included.
+
+For system-level comparison, use [benchmark-perfetto.pbtxt](benchmark-perfetto.pbtxt)
+with wireless ADB (battery test, no charger). Open the benchmark screen and
+select a recording and sustained mode before starting the capture. Use the same
+clip, approximately equal starting temperatures, brightness, and diarization
+settings for both modes. Keep both TXT reports, one per run.
+
+```sh
+adb push benchmark-perfetto.pbtxt /data/local/tmp/gigaam-bench.pbtxt
+adb shell perfetto --background-wait --txt -c /data/local/tmp/gigaam-bench.pbtxt -o /data/misc/perfetto-traces/gigaam-cpu.perfetto-trace
+# Once perfetto starts, tap Run on the phone. Wait for 170 seconds before pulling.
+adb pull /data/misc/perfetto-traces/gigaam-cpu.perfetto-trace .
+# Repeat after cooling with the Hexagon mode and change the trace filename.
+```
+
+CPU scheduling gives per-core residency and separates this app's threads from
+system work. GPU busy samples depend on KGSL exposing them; frequency alone is not utilization. If the device exposes power
+rails or hardware energy counters, identify those by name before attributing
+any power to a specific block. Battery current × voltage estimates whole-device
+power; compare energy per processed audio minute as well as mean power.
+System traces include other process names; keep them private.

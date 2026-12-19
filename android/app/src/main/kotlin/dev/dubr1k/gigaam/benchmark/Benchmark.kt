@@ -282,8 +282,4 @@ internal class Benchmark(private val context: Context) {
         return report.toString()
     }
 
-    fun file(report: String): File {
-        val directory = File(context.cacheDir, "shared_diagnostics").apply { mkdirs() }
-        return File.createTempFile("gigaam-benchmark-", ".txt", directory).apply { writeText(report) }
-    }
 }

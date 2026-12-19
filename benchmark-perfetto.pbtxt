@@ -1,0 +1,45 @@
+# Use identical settings for CPU and Hexagon. Capture one run per trace.
+duration_ms: 170000
+buffers { size_kb: 65536 fill_policy: RING_BUFFER }
+data_sources {
+  config {
+    name: "linux.ftrace"
+    ftrace_config {
+      ftrace_events: "sched/sched_switch"
+      ftrace_events: "task/task_newtask"
+      ftrace_events: "task/task_rename"
+      ftrace_events: "power/cpu_frequency"
+      ftrace_events: "power/cpu_idle"
+      ftrace_events: "power/gpu_frequency"
+      ftrace_events: "kgsl/kgsl_gpubusy"
+    }
+  }
+}
+data_sources {
+  config {
+    name: "linux.process_stats"
+    process_stats_config { scan_all_processes_on_start: true }
+  }
+}
+data_sources {
+  config {
+    name: "linux.sys_stats"
+    sys_stats_config { cpufreq_period_ms: 500 }
+  }
+}
+data_sources {
+  config { name: "linux.system_info" }
+}
+data_sources {
+  config {
+    name: "android.power"
+    android_power_config {
+      battery_poll_ms: 500
+      battery_counters: BATTERY_COUNTER_CHARGE
+      battery_counters: BATTERY_COUNTER_CURRENT
+      battery_counters: BATTERY_COUNTER_VOLTAGE
+      collect_power_rails: true
+      collect_energy_estimation_breakdown: true
+    }
+  }
+}

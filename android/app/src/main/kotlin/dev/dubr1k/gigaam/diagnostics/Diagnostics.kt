@@ -1,5 +1,6 @@
 package dev.dubr1k.gigaam.diagnostics
 
+import dev.dubr1k.gigaam.benchmark.BenchmarkReport
 import android.content.Context
 import android.os.Build
 import android.os.Process
@@ -143,6 +144,11 @@ internal object Diagnostics {
                                 !file.name.startsWith("ort-"))) return@forEach
                         zip.putNextEntry(ZipEntry(file.name))
                         file.inputStream().use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
+                    BenchmarkReport.read(app)?.let { report ->
+                        zip.putNextEntry(ZipEntry(BenchmarkReport.NAME))
+                        zip.write(report.toByteArray())
                         zip.closeEntry()
                     }
                     if (temporary.isFile) {

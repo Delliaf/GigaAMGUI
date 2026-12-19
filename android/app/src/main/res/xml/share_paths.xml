@@ -5,4 +5,5 @@
     <cache-path name="archives" path="shared_archives/" />
     <cache-path name="updates" path="updates/" />
     <cache-path name="diagnostics" path="shared_diagnostics/" />
+    <files-path name="benchmark_report" path="benchmark/" />
 </paths>
