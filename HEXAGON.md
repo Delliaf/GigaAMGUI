@@ -57,3 +57,19 @@ Enable the optional root switch only if you want to try otherwise-restricted
 system counters. The root helper is fixed and read-only; without root it tries
 the same read-only sources under the app UID. Missing counters are reported as
 unavailable. Battery power estimates are for the whole phone, unplugged.
+
+Preview 7 adds **Тест быстрого старта CPU → Hexagon**. This is an experimental
+ASR-only queue test, not the default recognizer: CPU processes the first window
+while HTP prepares in parallel, and subsequent windows switch only after HTP
+can really run them. The ZIP separates first text, readiness, successful
+handover, queue completion, and backend cleanup. On short input the first file
+can finish before HTP is ready. Both sessions may briefly coexist in memory.
+
+Full diagnostics retain Android charging/status, current, voltage, charge and
+energy values. The optional fixed read-only sampler includes battery sysfs
+fields. A vendor-current scale is only estimated when the same discharging
+gauge's charge counter supports it. App I/O counters are not flash wear.
+Transcripts stay out by default; the explicit text opt-in puts up to the first
+three per backend in the saved TXT and ZIP.
+
+Full diagnostics include this hybrid queue after the isolated backends (unless thermal protection stopped the run), and available vendor DSP/HTP counters plus QNN first-encoder timings.

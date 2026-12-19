@@ -132,7 +132,7 @@ internal object Diagnostics {
             .getOrDefault("")
     }
 
-    fun export(benchmarkSince: Long? = null): File {
+    fun export(benchmarkSince: Long? = null, includesBenchmarkText: Boolean = false): File {
         val dest = File(app.cacheDir, "shared_diagnostics").apply { mkdirs() }
         val stamp = System.currentTimeMillis()
         val temporary = File(dest, "runtime-" + stamp + ".tmp")
@@ -146,7 +146,8 @@ internal object Diagnostics {
                     zip.putNextEntry(ZipEntry("about.txt"))
                     zip.write(("GigaAM " + BuildConfig.VERSION_NAME + "\nSDK=" + Build.VERSION.SDK_INT +
                         " model=" + Build.MODEL + "\n" +
-                        "Opt-in app events and ORT profiles. No audio or recognized text.\n" +
+                        "Opt-in app events and ORT profiles. No audio. The saved benchmark TXT may contain recognized text only if explicitly enabled.\n" +
+                        (if (includesBenchmarkText) "Recognized text was requested for this benchmark.\n" else "") +
                         "Native log is limited to this process and ML tags: " + status + "\n" +
                         "ORT per-node traces cover the probe and first encoder inference of each captured session.\n")
                         .toByteArray())

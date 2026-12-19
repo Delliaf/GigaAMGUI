@@ -24,6 +24,31 @@ while [ "$i" -lt 600 ]; do
   elif [ -r "$g/gpubusy" ] && read -r ticks < "$g/gpubusy"; then
     printf 'GPUBUSY %s\n' "$ticks"
   fi
+  if [ $((i % 5)) -eq 0 ]; then
+    for d in /sys/class/power_supply/*; do
+      [ -r "$d/type" ] || continue
+      read -r type < "$d/type" || continue
+      for k in status online current_now current_avg voltage_now charge_counter energy_now; do
+        if [ -r "$d/$k" ] && read -r value < "$d/$k"; then
+          printf 'POWER %s %s %s %s\n' "${d##*/}" "$type" "$k" "$value"
+        fi
+      done
+    done
+  fi
+  if [ $((i % 5)) -eq 0 ]; then
+    for d in /sys/class/devfreq/*; do
+      name="${d##*/}"
+      if [ -r "$d/name" ]; then read -r name < "$d/name" || name="${d##*/}"; fi
+      case "$name" in
+      *[nN][pP][uU]*|*[dD][sS][pP]*|*[hH][tT][pP]*|*[hH]exagon*)
+        for k in cur_freq min_freq max_freq load utilization; do
+          if [ -r "$d/$k" ] && read -r value < "$d/$k"; then
+            printf 'DSP %s %s %s\n' "$name" "$k" "$value"
+          fi
+        done;;
+      esac
+    done
+  fi
   printf 'END\n'
   i=$((i + 1))
   sleep 1

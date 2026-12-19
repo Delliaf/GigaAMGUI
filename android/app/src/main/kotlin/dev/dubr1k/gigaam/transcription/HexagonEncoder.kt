@@ -31,7 +31,10 @@ internal class HexagonEncoder(private val context: Context, private val observe:
     fun verify(session: OrtSession) {
         check(!failed) { "Энкодер на Hexagon не подтверждён. Выбери режим CPU." }
         if (verified) return
-        val counts = profileCounts(session, "encoder")
+        val counts = profileCounts(session, "encoder") { timing ->
+            Diagnostics.event(timing)
+            observe?.invoke(timing)
+        }
         val summary = "HTP_ENCODER_PROFILE qnn=" + counts.first + " cpu=" + counts.second
         Diagnostics.event(summary)
         observe?.invoke(summary)
@@ -48,7 +51,7 @@ internal class HexagonEncoder(private val context: Context, private val observe:
         private val host = Regex(""""provider"\s*:\s*"CPUExecutionProvider"""")
         private var registered = false
 
-        private fun profileCounts(session: OrtSession, kind: String): Pair<Int, Int> {
+        private fun profileCounts(session: OrtSession, kind: String, onTiming: ((String) -> Unit)? = null): Pair<Int, Int> {
             val profile = File(session.endProfiling())
             return try {
                 var npu = 0
@@ -56,6 +59,23 @@ internal class HexagonEncoder(private val context: Context, private val observe:
                 profile.forEachLine { line ->
                     if (qnn.containsMatchIn(line)) npu++
                     if (host.containsMatchIn(line)) cpu++
+                }
+                if (onTiming != null && profile.length() in 1..2_097_152) {
+                    val summary = runCatching {
+                        val arr = org.json.JSONArray(profile.readText())
+                        val totals = linkedMapOf<String, Long>()
+                        val keys = mapOf("model_run" to "model_run_us", "model_loading_uri" to "model_read_us",
+                            "session_initialization" to "session_init_us", "QNN (finalize) time" to "qnn_finalize_us",
+                            "QNN (execute) time" to "qnn_execute_us", "Accelerator (execute) time" to "accelerator_execute_us")
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val key = keys[obj.optString("name")] ?: continue
+                            val duration = obj.optLong("dur", -1)
+                            if (duration >= 0) totals[key] = (totals[key] ?: 0) + duration
+                        }
+                        totals.entries.joinToString(" ") { it.key + "=" + it.value }
+                    }.getOrNull()
+                    if (!summary.isNullOrBlank()) onTiming("HTP_ENCODER_TIMING " + summary)
                 }
                 Diagnostics.saveProfile(profile, kind)
                 npu to cpu

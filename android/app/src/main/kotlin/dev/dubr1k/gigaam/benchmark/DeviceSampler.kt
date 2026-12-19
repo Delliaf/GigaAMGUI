@@ -32,7 +32,7 @@ internal fun gpuBusyRatio(fields: List<String>): Double? {
 
 private data class Snapshot(
     val t: Long, val ticks: Map<Int, CpuTicks>, val khz: Map<Int, Long>,
-    val gpuHz: Long?, val gpuBusy: Double?,
+    val gpuHz: Long?, val gpuBusy: Double?, val power: List<String>, val dsp: List<String>,
 )
 
 internal class DeviceSampler private constructor(private val child: java.lang.Process) : AutoCloseable {
@@ -44,6 +44,8 @@ internal class DeviceSampler private constructor(private val child: java.lang.Pr
         val khz = mutableMapOf<Int, Long>()
         var gpuHz: Long? = null
         var busy: Double? = null
+        val power = mutableListOf<String>()
+        val dsp = mutableListOf<String>()
         try {
             child.inputStream.bufferedReader().useLines { lines ->
                 for (line in lines) {
@@ -58,9 +60,13 @@ internal class DeviceSampler private constructor(private val child: java.lang.Pr
                         "GPUHZ" -> gpuHz = p.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0 }
                         "GPUPCT" -> busy = p.getOrNull(1)?.trimEnd('%')?.toDoubleOrNull()?.takeIf { it in 0.0..100.0 }
                         "GPUBUSY" -> busy = gpuBusyRatio(p.drop(1))
+                        "POWER" -> if (power.size < 70 && p.size >= 5 &&
+                            p.drop(1).all { it.matches(POWER_FIELD) }) power += p.drop(1).joinToString(" ")
+                        "DSP" -> if (dsp.size < 30 && p.size >= 4 &&
+                            p.drop(1).all { it.matches(POWER_FIELD) }) dsp += p.drop(1).joinToString(" ")
                         "END" -> {
-                            if (data.size < 600) data += Snapshot(SystemClock.elapsedRealtime(), ticks.toMap(), khz.toMap(), gpuHz, busy)
-                            ticks.clear(); khz.clear(); gpuHz = null; busy = null
+                            if (data.size < 600) data += Snapshot(SystemClock.elapsedRealtime(), ticks.toMap(), khz.toMap(), gpuHz, busy, power.toList(), dsp.toList())
+                            ticks.clear(); khz.clear(); gpuHz = null; busy = null; power.clear(); dsp.clear()
                         }
                     }
                 }
@@ -87,7 +93,32 @@ internal class DeviceSampler private constructor(private val child: java.lang.Pr
         }
         report.appendLine("Adreno GPU busy avg/max %: " + stats(rows.mapNotNull { it.gpuBusy }) +
             "; MHz avg/max: " + stats(rows.mapNotNull { it.gpuHz }.map { it / 1e6 }))
-        report.appendLine("NPU: provider/profile only; utilization and separate watts are not measured.")
+        report.appendLine("NPU: provider profile confirms execution; dedicated utilization and watts are not inferred.")
+        val dsp = rows.filter { it.dsp.isNotEmpty() }
+        report.appendLine("Candidate vendor DSP/NPU devfreq fields, raw (availability and meaning are device-specific):")
+        if (dsp.isEmpty()) report.appendLine("unavailable")
+        for (sample in dsp) report.appendLine((sample.t - begin).toString() + " ms: " + sample.dsp.joinToString("; "))
+        val supplies = rows.filter { it.power.isNotEmpty() }
+        report.appendLine("Raw kernel power-supply readings every ~5 s, no unit conversion or cross-supply multiplication:")
+        if (supplies.isEmpty()) report.appendLine("unavailable")
+        for (sample in supplies) report.appendLine((sample.t - begin).toString() + " ms: " + sample.power.joinToString("; "))
+        val gaugeRows = supplies.mapNotNull { snapshot ->
+            val power = snapshot.power.map { it.split(' ', limit = 4) }.filter { it.size == 4 }
+            val online = power.filter { it[2] == "online" && it[1] != "Battery" }
+            if (online.isEmpty() || online.any { it[3] != "0" }) return@mapNotNull null
+            val b = power.filter { it[0] == "battery" && it[1] == "Battery" }.associate { it[2] to it[3] }
+            if (!b["status"].equals("Discharging", ignoreCase = true)) return@mapNotNull null
+            val current = b["current_now"]?.toLongOrNull() ?: return@mapNotNull null
+            val voltage = b["voltage_now"]?.toLongOrNull() ?: return@mapNotNull null
+            val charge = b["charge_counter"]?.toLongOrNull() ?: return@mapNotNull null
+            GaugeSample(snapshot.t, current, voltage, charge)
+        }
+        val gauge = if (gaugeRows.size == supplies.size) gaugeEstimate(gaugeRows) else null
+        if (gauge != null) {
+            report.appendLine("Kernel battery estimate: " + n(gauge.watts) + " W; " +
+                "raw current scale matches " + gauge.unit + " against charge-counter drop " + n(gauge.batteryMah) +
+                " mAh over " + n(gauge.measuredSeconds) + " s, assuming exposed voltage is for the battery.")
+        } else report.appendLine("Kernel battery watts: not established (need consistent unplugged charge-counter drop and current units).")
         if (rows.isEmpty()) return
         report.appendLine("System samples (relative ms; busy in % and frequency in MHz; '-' unavailable):")
         report.appendLine("ms\t" + cpus.joinToString("") { "CPU" + it + "_busy\tCPU" + it + "_MHz\t" } + "GPU_busy\tGPU_MHz")
@@ -110,6 +141,7 @@ internal class DeviceSampler private constructor(private val child: java.lang.Pr
     }
 
     companion object {
+        private val POWER_FIELD = Regex("[A-Za-z0-9_+.,:%-]{1,64}")
         private val SPACE = Regex("\\s+")
         private fun core(p: List<String>) = p.getOrNull(1)?.removePrefix("cpu")?.toIntOrNull()?.takeIf { it in 0..63 }
         private fun n(v: Double?) = v?.let { String.format(java.util.Locale.ROOT, "%.1f", it) } ?: "-"

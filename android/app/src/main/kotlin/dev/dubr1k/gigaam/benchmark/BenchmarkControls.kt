@@ -40,6 +40,7 @@ internal fun BenchmarkControls(enabled: Boolean) {
     var running by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(BenchMode.COMPARE) }
     var npuFirst by remember { mutableStateOf(false) }
+    var includeTranscript by remember { mutableStateOf(false) }
     var useRoot by remember { mutableStateOf(false) }
     var archiveReady by remember { mutableStateOf(false) }
     var speakers by remember { mutableStateOf(false) }
@@ -61,12 +62,13 @@ internal fun BenchmarkControls(enabled: Boolean) {
             catch (_: Exception) { status = "Не удалось открыть последний отчёт" }
         }
     }
-    fun launchRun(full: Boolean) {
+    fun launchRun(full: Boolean, hybrid: Boolean = false) {
         val input = uri ?: return
-        val selected = if (full) BenchMode.COMPARE else mode
+        val selected = if (hybrid) BenchMode.HYBRID else if (full) BenchMode.COMPARE else mode
         val withSpeakers = !full && speakers
         val first = npuFirst
         val root = full && useRoot
+        val shareText = full && !hybrid && includeTranscript
         running = true
         status = "Подготовка…"
         task = scope.launch {
@@ -83,7 +85,7 @@ internal fun BenchmarkControls(enabled: Boolean) {
                             if (root) progress("Ожидание разрешения root…")
                             (if (full) DeviceSampler.open(app, root, active) else null).use { sampler ->
                                 Benchmark(app).run(input, selected, withSpeakers, first, active, ::progress,
-                                    system = sampler, full = full, rootRequested = root)
+                                    system = sampler, full = full, rootRequested = root, includeTranscript = shareText)
                             }
                         } catch (e: CancellationException) { throw e }
                         catch (e: Exception) {
@@ -102,7 +104,7 @@ internal fun BenchmarkControls(enabled: Boolean) {
                         val zip = if (begin != null && written) {
                             progress("Подготовка общего ZIP…")
                             Diagnostics.event("FULL_BENCHMARK_EXPORT partial=" + (failure != null))
-                            try { Diagnostics.export(benchmarkSince = begin); true }
+                            try { Diagnostics.export(benchmarkSince = begin, includesBenchmarkText = shareText); true }
                             catch (e: Exception) { Diagnostics.error("BENCHMARK_ZIP", e); false }
                         } else false
                         Triple(value, written, zip)
@@ -158,8 +160,15 @@ internal fun BenchmarkControls(enabled: Boolean) {
                         Switch(checked = useRoot, onCheckedChange = { useRoot = it })
                         Text("Root для системных счётчиков (необязательно, только чтение)")
                     }
-                    Text("Полная проверка: CPU и Hexagon, разделение спикеров при наличии моделей, замеры и общий ZIP. Примерно 2–4 минуты.")
+                    Text("Полная проверка: CPU, Hexagon, быстрый старт, спикеры при наличии моделей и один ZIP. Обычно 3–5 минут.")
                     TextButton(onClick = { launchRun(false) }, enabled = enabled && uri != null) { Text("Запустить обычный тест") }
+                    TextButton(onClick = { launchRun(true, hybrid = true) }, enabled = enabled && uri != null) {
+                        Text("Тест быстрого старта CPU → Hexagon")
+                    }
+                    Row {
+                        Switch(checked = includeTranscript, onCheckedChange = { includeTranscript = it })
+                        Text("Добавить расшифровки в TXT и ZIP (личные данные)")
+                    }
                     val modes = listOf(
                         BenchMode.COMPARE to "Сравнить: 1 холодный + 2 повторных на каждом",
                         BenchMode.SOAK_CPU to "Нагрузка CPU: около 2 минут",
