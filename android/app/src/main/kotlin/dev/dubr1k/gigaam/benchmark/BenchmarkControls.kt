@@ -40,6 +40,8 @@ internal fun BenchmarkControls(enabled: Boolean) {
     var running by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(BenchMode.COMPARE) }
     var npuFirst by remember { mutableStateOf(false) }
+    var useRoot by remember { mutableStateOf(false) }
+    var archiveReady by remember { mutableStateOf(false) }
     var speakers by remember { mutableStateOf(false) }
     var uri by remember { mutableStateOf<Uri?>(null) }
     var status by remember { mutableStateOf("") }
@@ -50,6 +52,7 @@ internal fun BenchmarkControls(enabled: Boolean) {
         if (value != null) { uri = value; status = "Файл выбран" }
     }
     LaunchedEffect(shown) {
+        if (shown) archiveReady = withContext(Dispatchers.IO) { BenchmarkReport.archive(context.applicationContext).isFile }
         if (shown && !running && report == null) {
             try {
                 report = withContext(Dispatchers.IO) { BenchmarkReport.read(context.applicationContext) }
@@ -58,6 +61,80 @@ internal fun BenchmarkControls(enabled: Boolean) {
             catch (_: Exception) { status = "Не удалось открыть последний отчёт" }
         }
     }
+    fun launchRun(full: Boolean) {
+        val input = uri ?: return
+        val selected = if (full) BenchMode.COMPARE else mode
+        val withSpeakers = !full && speakers
+        val first = npuFirst
+        val root = full && useRoot
+        running = true
+        status = "Подготовка…"
+        task = scope.launch {
+            try {
+                val (result, onDisk, zip) = withContext(Dispatchers.IO) {
+                    val app = context.applicationContext
+                    val worker = coroutineContext
+                    val active = { worker.ensureActive() }
+                    fun progress(text: String) { scope.launch { if (running) status = text } }
+                    val begin = if (full) Diagnostics.beginBenchmarkCapture() else null
+                    try {
+                        var failure: String? = null
+                        val value = try {
+                            if (root) progress("Ожидание разрешения root…")
+                            (if (full) DeviceSampler.open(app, root, active) else null).use { sampler ->
+                                Benchmark(app).run(input, selected, withSpeakers, first, active, ::progress,
+                                    system = sampler, full = full, rootRequested = root)
+                            }
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) {
+                            if (!full) throw e
+                            failure = e.javaClass.simpleName
+                            Diagnostics.error("FULL_BENCHMARK", e)
+                            "Full benchmark could not complete: " + failure + "\nSee diagnostic events.\n"
+                        }
+                        val written = try {
+                            BenchmarkReport.save(app, value)
+                            true
+                        } catch (e: Exception) {
+                            Diagnostics.error("BENCHMARK_SAVE", e)
+                            false
+                        }
+                        val zip = if (begin != null && written) {
+                            progress("Подготовка общего ZIP…")
+                            Diagnostics.event("FULL_BENCHMARK_EXPORT partial=" + (failure != null))
+                            try { Diagnostics.export(benchmarkSince = begin); true }
+                            catch (e: Exception) { Diagnostics.error("BENCHMARK_ZIP", e); false }
+                        } else false
+                        Triple(value, written, zip)
+                    } finally {
+                        if (begin != null) Diagnostics.endBenchmarkCapture()
+                    }
+                }
+                report = result
+                saved = onDisk
+                archiveReady = zip || archiveReady
+                status = when {
+                    zip -> "ZIP готов: «Поделиться ZIP»"
+                    full && onDisk -> "Новый ZIP не создан. Последний отчёт доступен через TXT."
+                    onDisk -> "Последний отчёт сохранён на телефоне"
+                    else -> "Не удалось сохранить отчёт. Можно повторить через «Поделиться TXT»."
+                }
+            } catch (e: CancellationException) {
+                status = "Остановлено"
+                throw e
+            } catch (e: Exception) {
+                status = e.message ?: e.javaClass.simpleName
+            } finally { running = false }
+        }
+    }
+
+    fun shareZip() {
+        try {
+            val file = BenchmarkReport.archive(context.applicationContext)
+            context.startActivity(Intent.createChooser(shareFileIntent(context, file, "application/zip"), "Диагностика GigaAM"))
+        } catch (_: Exception) { status = "Не удалось открыть ZIP" }
+    }
+
     DisposableEffect(running) {
         val previous = view.keepScreenOn
         if (running) view.keepScreenOn = true
@@ -77,6 +154,12 @@ internal fun BenchmarkControls(enabled: Boolean) {
                     TextButton(onClick = { picker.launch(arrayOf("audio/*", "video/*")) }) {
                         Text(if (uri == null) "Выбрать запись" else "Выбрать другую запись")
                     }
+                    Row {
+                        Switch(checked = useRoot, onCheckedChange = { useRoot = it })
+                        Text("Root для системных счётчиков (необязательно, только чтение)")
+                    }
+                    Text("Полная проверка: CPU и Hexagon, разделение спикеров при наличии моделей, замеры и общий ZIP. Примерно 2–4 минуты.")
+                    TextButton(onClick = { launchRun(false) }, enabled = enabled && uri != null) { Text("Запустить обычный тест") }
                     val modes = listOf(
                         BenchMode.COMPARE to "Сравнить: 1 холодный + 2 повторных на каждом",
                         BenchMode.SOAK_CPU to "Нагрузка CPU: около 2 минут",
@@ -96,12 +179,19 @@ internal fun BenchmarkControls(enabled: Boolean) {
                     }
                 } else CircularProgressIndicator()
                 if (status.isNotBlank()) Text(status)
-                report?.let { Text(it) }
+                if (!running && archiveReady && report != null) TextButton(onClick = {
+                    try {
+                        val file = BenchmarkReport.file(context.applicationContext)
+                        context.startActivity(Intent.createChooser(shareFileIntent(context, file, "text/plain"), "Бенчмарк GigaAM"))
+                    } catch (_: Exception) { status = "Не удалось открыть TXT" }
+                }, enabled = saved) { Text("Поделиться TXT") }
+                if (!running) report?.let { Text(it) }
             }
         },
         confirmButton = {
             Column {
-                if (!running && report != null) TextButton(onClick = {
+                if (!running && archiveReady) TextButton(onClick = ::shareZip) { Text("Поделиться ZIP") }
+                if (!running && report != null && !archiveReady) TextButton(onClick = {
                     scope.launch {
                         try {
                             val value = checkNotNull(report)
@@ -116,44 +206,9 @@ internal fun BenchmarkControls(enabled: Boolean) {
                     }
                 }) { Text("Поделиться TXT") }
                 if (running) TextButton(onClick = { status = "Жду окончания текущей операции…"; task?.cancel() }) { Text("Остановить") }
-                else TextButton(enabled = enabled && uri != null, onClick = {
-                    val input = uri ?: return@TextButton
-                    val selected = mode
-                    val withSpeakers = speakers
-                    val first = npuFirst
-                    running = true
-                    status = "Подготовка…"
-                    task = scope.launch {
-                        try {
-                            val (result, onDisk) = withContext(Dispatchers.IO) {
-                                val worker = coroutineContext
-                                val value = Benchmark(context.applicationContext).run(input, selected, withSpeakers, first,
-                                    active = { worker.ensureActive() },
-                                    progress = { text -> scope.launch { if (running) status = text } },
-                                )
-                                val written = try {
-                                    BenchmarkReport.save(context.applicationContext, value)
-                                    true
-                                } catch (e: Exception) {
-                                    Diagnostics.error("BENCHMARK_SAVE", e)
-                                    false
-                                }
-                                value to written
-                            }
-                            report = result
-                            saved = onDisk
-                            status = if (onDisk) "Последний отчёт сохранён на телефоне"
-                                     else "Не удалось сохранить отчёт. Можно повторить через «Поделиться TXT»."
-                        } catch (e: CancellationException) {
-                            status = "Остановлено"
-                            throw e
-                        } catch (e: Exception) {
-                            status = e.message ?: e.javaClass.simpleName
-                        } finally {
-                            running = false
-                        }
-                    }
-                }) { Text("Запустить") }
+                else TextButton(enabled = enabled && uri != null, onClick = { launchRun(true) }) {
+                    Text("Полная проверка")
+                }
             }
         },
         dismissButton = { if (!running) TextButton(onClick = { shown = false }) { Text("Закрыть") } },

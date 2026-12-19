@@ -10,6 +10,8 @@ internal object BenchmarkReport {
     private const val MAX_BYTES = 512 * 1024
     fun file(context: Context) = File(File(context.filesDir, "benchmark"), NAME)
 
+    fun archive(context: Context) = File(file(context).parentFile, "GigaAM-benchmark-latest.zip")
+
     @Synchronized
     fun save(context: Context, report: String) {
         val bytes = report.toByteArray()

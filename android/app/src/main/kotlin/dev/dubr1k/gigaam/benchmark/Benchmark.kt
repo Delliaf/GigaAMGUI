@@ -41,7 +41,11 @@ private fun f(n: Double) = String.format(Locale.ROOT, "%.2f", n)
 
 private data class Sensor(
     val t: Long, val temp: Int?, val thermal: Int?, val charge: Int?, val voltage: Int?, val plugged: Boolean?,
+    val currentUa: Int?,
 ) {
+    val watts: Double? get() =
+        if (plugged == false && voltage != null && currentUa != null && currentUa < 0)
+            -currentUa.toDouble() * voltage / 1e9 else null
     val hot get() = (thermal ?: 0) >= 3 || (temp ?: 0) >= 430
 }
 private class HeatLimit : RuntimeException("Тест остановлен: Android сообщил о сильном троттлинге или батарея достигла 43 °C.")
@@ -60,6 +64,7 @@ private class Telemetry(private val context: Context) : AutoCloseable {
             meter?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)?.takeIf { it > 0 },
             b?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)?.takeIf { it in 2500..11000 },
             b?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)?.takeIf { it >= 0 }?.let { it != 0 },
+            meter?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)?.takeIf { it in -25_000_000..25_000_000 },
         )
     }
     fun begin(): Sensor {
@@ -128,6 +133,7 @@ internal class Benchmark(private val context: Context) {
     fun run(
         uri: Uri, mode: BenchMode, includeSpeakers: Boolean, npuFirst: Boolean,
         active: () -> Unit, progress: (String) -> Unit,
+        system: DeviceSampler? = null, full: Boolean = false, rootRequested: Boolean = false,
     ): String {
         val root = ModelStorage(context).selected()
         check(ModelStore(root, ModelCatalog.v4Fp32).isReady()) {
@@ -138,6 +144,7 @@ internal class Benchmark(private val context: Context) {
         check(!includeSpeakers || (segmentation.isFile && embedding.isFile)) {
             "Сначала скачай модели разделения спикеров или отключи эту галочку."
         }
+        val withSpeakers = includeSpeakers || (full && segmentation.isFile && embedding.isFile)
         val retriever = MediaMetadataRetriever()
         val duration = try {
             retriever.setDataSource(context, uri)
@@ -154,11 +161,16 @@ internal class Benchmark(private val context: Context) {
         val report = StringBuilder()
         report.appendLine("GigaAM " + BuildConfig.VERSION_NAME + " / " + Build.MODEL + " / Android " + Build.VERSION.SDK_INT)
         report.appendLine("Input: " + f(audio) + " s; " + clip.sampleRate + " Hz. Decode once (not included below): " + decodeSpan.render())
-        report.appendLine("Speaker separation and alignment: " + includeSpeakers + "; VAD model installed: " + ModelStore(root).vadModel.isFile)
+        report.appendLine("Speaker separation and alignment: " + withSpeakers + "; VAD model installed: " + ModelStore(root).vadModel.isFile)
         report.appendLine("Verbose diagnostics active: " + Diagnostics.enabled + ". CPU time is for this app process, not the whole phone.")
         report.appendLine("Rows: wall time / process CPU time / average CPU cores occupied. Nested phases must not be added together.")
         report.appendLine("Cold = new ORT session, not flushed OS cache. Warm = same session in memory. No compiled graph is written to disk.")
         report.appendLine("Temperature is battery sensor, not CPU/NPU die. Energy is approximate for the entire unplugged phone.")
+        if (full) {
+            report.appendLine("Full diagnostic mode: cold + at least two warm repeats per backend, if safe; aim for 30 s warm per backend. Logging affects timing.")
+            report.appendLine("Root requested: " + rootRequested + "; acquired: " + (system?.privileged == true))
+            if (!withSpeakers) report.appendLine("Speaker separation skipped: model files were not installed.")
+        }
         val choices = when (mode) {
             BenchMode.COMPARE -> if (npuFirst) listOf(true, false) else listOf(false, true)
             BenchMode.SOAK_CPU -> listOf(false)
@@ -171,6 +183,7 @@ internal class Benchmark(private val context: Context) {
             val name = if (useNpu) "Hexagon, mixed HTP+CPU" else "CPU FP32"
             report.appendLine("\n=== " + name + " ===")
             val completed = mutableListOf<Run>()
+            var warmAt: Long? = null
             val pssBefore = android.os.Debug.getPss()
             var pssWithSession: Long? = null
             var stopped = false
@@ -182,17 +195,18 @@ internal class Benchmark(private val context: Context) {
                     guard()
                     TranscriptionEngine(
                         context, root, diarizationPaths = {
-                            if (includeSpeakers) segmentation.absolutePath to embedding.absolutePath else null
+                            if (withSpeakers) segmentation.absolutePath to embedding.absolutePath else null
                         }, observe = stages::event,
                     ).use { engine ->
                         val model = JobModel(if (useNpu) ModelCatalog.v4Hexagon else ModelCatalog.v4Fp32)
                         var warmStart = SystemClock.elapsedRealtime()
-                        for (i in 0 until (if (mode == BenchMode.COMPARE) 3 else 200)) {
+                        for (i in 0 until (if (full) 60 else if (mode == BenchMode.COMPARE) 3 else 200)) {
                             guard()
                             val label = if (i == 0) "cold" else "warm " + i
                             progress(name + " · " + label)
                             stages.resetRun()
                             val at = Mark.now()
+                            if (i == 1) warmAt = at.time
                             var error: String? = null
                             try {
                                 var result = engine.transcribe(model, clip, object : TranscriptionListener {
@@ -203,7 +217,7 @@ internal class Benchmark(private val context: Context) {
                                     override fun onProgress(processedSeconds: Double) { guard() }
                                 })
                                 guard()
-                                if (includeSpeakers && result.segments.isNotEmpty()) {
+                                if (withSpeakers && result.segments.isNotEmpty()) {
                                     progress(name + " · спикеры · " + label)
                                     result = engine.assignSpeakers(model, clip, result, null) { guard() }
                                 }
@@ -229,7 +243,8 @@ internal class Benchmark(private val context: Context) {
                                 if (useNpu) report.appendLine("Actual encoder profile: " + stages.providers)
                             }
                             if (error != null) break
-                            if (mode != BenchMode.COMPARE && i > 0 &&
+                            if (full && i >= 2 && SystemClock.elapsedRealtime() - warmStart >= 30_000L) break
+                            if (!full && mode != BenchMode.COMPARE && i > 0 &&
                                 SystemClock.elapsedRealtime() - warmStart >= 120_000L) break
                         }
                     }
@@ -260,6 +275,31 @@ internal class Benchmark(private val context: Context) {
                     .joinToString("/") { if (it == null) "n/a" else f(it / 10.0) })
                 report.appendLine("Android thermal status max: " + (sensor.mapNotNull { it.thermal }.maxOrNull()?.toString() ?: "n/a") +
                     " (0 none; 1 light; 2 moderate; 3 severe).")
+                fun powerStats(label: String, from: Long, to: Long, samples: List<Sensor>) {
+                    val readings = samples.filter { it.t in from..to }.distinctBy { it.t }.sortedBy { it.t }
+                    val pairs = readings.zipWithNext().filter { (a, b) ->
+                        a.watts != null && b.watts != null && b.t - a.t in 1..3000
+                    }
+                    val covered = pairs.sumOf { (a, b) -> b.t - a.t }
+                    val weighted = pairs.sumOf { (a, b) -> (a.watts!! + b.watts!!) * 0.5 * (b.t - a.t) }
+                    val peak = readings.mapNotNull { it.watts }.maxOrNull()
+                    if (covered > 0 && peak != null && readings.none { it.plugged == true }) {
+                        report.appendLine(label + " whole-phone battery W avg/peak: " + f(weighted / covered) +
+                            "/" + f(peak) + "; measured " + f(covered / 1000.0) +
+                            " s of " + f((to - from) / 1000.0) + " s")
+                    } else report.appendLine(label + " whole-phone battery W: n/a (requires valid discharging samples).")
+                }
+                powerStats("All", first.t, last.t, sensor)
+                warmAt?.let { powerStats("Warm only", it, last.t, sensor) }
+                if (full) {
+                    report.appendLine("Battery samples (relative ms; °C; thermal status; current µA; voltage mV; whole-phone W):")
+                    for (s in sensor.distinctBy { it.t }.sortedBy { it.t }) {
+                        report.appendLine(listOf(s.t - first.t, s.temp?.div(10.0), s.thermal,
+                            s.currentUa, s.voltage, s.watts?.let(::f)).joinToString("\t") { it?.toString() ?: "-" })
+                    }
+                    if (system == null) report.appendLine("System sampler unavailable.")
+                    else system.append(report, first.t, last.t)
+                }
                 val drop = first.charge?.let { a -> last.charge?.let { b -> a - b } }
                 val volts = sensor.mapNotNull { it.voltage }.takeIf { it.isNotEmpty() }?.average()?.div(1000)
                 if (drop != null && drop > 0 && volts != null && sensor.all { it.plugged == false }) {
@@ -275,6 +315,7 @@ internal class Benchmark(private val context: Context) {
             report.appendLine("\nWarm CPU/NPU wall speedup: " + f(cpu.wall.toDouble() / npu.wall) + "x")
             report.appendLine("Warm app CPU time reduction: " + f(100.0 * (cpu.cpu - npu.cpu) / cpu.cpu) + " %")
         }
+        if (full) report.appendLine("Measured CPU time is for this app. System per-core busy includes other apps and kernel work.")
         if (baselines.containsKey(false) && baselines.containsKey(true)) {
             report.appendLine("Exact text match between CPU and Hexagon: " + (baselines[false] == baselines[true]) +
                 " (not an accuracy score; no ground-truth transcript).")

@@ -49,3 +49,11 @@ rails or hardware energy counters, identify those by name before attributing
 any power to a specific block. Battery current × voltage estimates whole-device
 power; compare energy per processed audio minute as well as mean power.
 System traces include other process names; keep them private.
+
+Preview 6: choose one recording and press **Полная проверка**. The app runs
+both backends, includes speaker separation if installed, and prepares one
+private ZIP with the report, recent native logs and ORT profiles for this run.
+Enable the optional root switch only if you want to try otherwise-restricted
+system counters. The root helper is fixed and read-only; without root it tries
+the same read-only sources under the app UID. Missing counters are reported as
+unavailable. Battery power estimates are for the whole phone, unplugged.

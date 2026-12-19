@@ -17,26 +17,37 @@ internal object Diagnostics {
     private const val PROFILE_LIMIT = 12L * 1024 * 1024
     private const val PROFILE_COUNT = 5
     private lateinit var app: Context
-    @Volatile var enabled = false
-        private set
+    @Volatile private var captureEnabled = false
+    @Volatile private var benchmarkCapture = false
+    val enabled: Boolean get() = captureEnabled || benchmarkCapture
     private val lock = Any()
     private val root get() = File(app.filesDir, "hexagon_diagnostics")
     private val log get() = File(root, "events.txt")
 
     fun init(context: Context) {
         app = context.applicationContext
-        enabled = app.getSharedPreferences("diagnostics", 0).getBoolean("enabled", false)
+        captureEnabled = app.getSharedPreferences("diagnostics", 0).getBoolean("enabled", false)
         event("APP_START version=" + BuildConfig.VERSION_NAME)
     }
 
     fun setCapture(value: Boolean) {
         if (!::app.isInitialized) return
         if (!value) event("CAPTURE_STOP")
-        enabled = value
+        captureEnabled = value
         app.getSharedPreferences("diagnostics", 0).edit().putBoolean("enabled", value).apply()
         if (value) event("CAPTURE_START version=" + BuildConfig.VERSION_NAME +
             " SDK=" + Build.VERSION.SDK_INT + " model=" + Build.MODEL +
             " soc=" + if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else "unknown")
+    }
+
+    fun beginBenchmarkCapture(): Long = synchronized(lock) {
+        benchmarkCapture = true
+        System.currentTimeMillis().also { event("FULL_BENCHMARK_BEGIN") }
+    }
+
+    fun endBenchmarkCapture() = synchronized(lock) {
+        event("FULL_BENCHMARK_END")
+        benchmarkCapture = false
     }
 
     private val links = Regex("""(?:https?|content|file)://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
@@ -121,14 +132,15 @@ internal object Diagnostics {
             .getOrDefault("")
     }
 
-    fun export(): File {
+    fun export(benchmarkSince: Long? = null): File {
         val dest = File(app.cacheDir, "shared_diagnostics").apply { mkdirs() }
         val stamp = System.currentTimeMillis()
         val temporary = File(dest, "runtime-" + stamp + ".tmp")
-        val archive = File(dest, "GigaAM-diagnostics-" + stamp + ".zip")
+        val archive = if (benchmarkSince == null) File(dest, "GigaAM-diagnostics-" + stamp + ".zip")
+                      else File.createTempFile("gigaam-benchmark-", ".tmp", BenchmarkReport.archive(app).parentFile!!.apply { mkdirs() })
         event("EXPORT_ZIP")
         try {
-            val status = captureNative(temporary)
+            val status = captureNative(temporary, benchmarkSince)
             synchronized(lock) {
                 ZipOutputStream(archive.outputStream().buffered()).use { zip ->
                     zip.putNextEntry(ZipEntry("about.txt"))
@@ -139,11 +151,21 @@ internal object Diagnostics {
                         "ORT per-node traces cover the probe and first encoder inference of each captured session.\n")
                         .toByteArray())
                     zip.closeEntry()
+                    val cutoff = benchmarkSince?.let(Instant::ofEpochMilli)
                     root.listFiles().orEmpty().sortedBy { it.name }.forEach { file ->
                         if (!file.isFile || (file.name !in setOf("events.txt", "previous.txt") &&
                                 !file.name.startsWith("ort-"))) return@forEach
+                        val isProfile = file.name.startsWith("ort-")
+                        if (isProfile && benchmarkSince != null &&
+                            (file.name.split('-').getOrNull(1)?.toLongOrNull() ?: 0L) < benchmarkSince) return@forEach
                         zip.putNextEntry(ZipEntry(file.name))
-                        file.inputStream().use { it.copyTo(zip) }
+                        if (cutoff == null || isProfile) file.inputStream().use { it.copyTo(zip) }
+                        else file.useLines { lines ->
+                            for (line in lines) {
+                                val time = runCatching { Instant.parse(line.substringBefore(' ')) }.getOrNull()
+                                if (time != null && !time.isBefore(cutoff)) zip.write((line + "\n").toByteArray())
+                            }
+                        }
                         zip.closeEntry()
                     }
                     BenchmarkReport.read(app)?.let { report ->
@@ -160,6 +182,12 @@ internal object Diagnostics {
                     }
                 }
             }
+            if (benchmarkSince != null) {
+                val target = BenchmarkReport.archive(app)
+                java.nio.file.Files.move(archive.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                return target
+            }
             dest.listFiles().orEmpty().filter { it != archive && it.name.endsWith(".zip") }
                 .sortedByDescending { it.lastModified() }.drop(2).forEach { it.delete() }
             return archive
@@ -171,12 +199,14 @@ internal object Diagnostics {
         }
     }
 
-    private fun captureNative(file: File): String = runCatching {
-        val proc = ProcessBuilder(
-            "/system/bin/logcat", "-d", "-t", "2500", "--pid=" + Process.myPid(),
+    private fun captureNative(file: File, since: Long?): String = runCatching {
+        val selection = if (since == null) listOf("-d", "-t", "2500") else listOf("-d", "-T",
+            java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date(since)))
+        val proc = ProcessBuilder(listOf("/system/bin/logcat") + selection + listOf(
+            "--pid=" + Process.myPid(),
             "-v", "threadtime", "-s", "onnxruntime:V", "Qnn:V", "QNN:V",
             "QnnHtp:V", "adsprpc:V", "cdsprpc:V", "GigaAMHexagon:V",
-        ).redirectErrorStream(true).redirectOutput(file).start()
+        )).redirectErrorStream(true).redirectOutput(file).start()
         if (!proc.waitFor(5, TimeUnit.SECONDS)) {
             proc.destroyForcibly()
             "timed out"
